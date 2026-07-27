@@ -17,8 +17,7 @@ The tool call **is** the sync point. Freshness is communicated when the agent as
 - Provide a `SourcesViewService` with a `sync` method that orchestrates the full pipeline: analysis → download → symlink view creation, returning the view path
 - Provide a `check` method for lightweight staleness detection (reads cached manifest, hashes dep files, no downloads)
 - Service owns the full pipeline internally — callers do not pass pre-computed analysis results
-- Support `fresh` parameter to re-do analysis while re-using CAS-stored downloads
-- Support `redownload` parameter to re-use analysis but re-download+process referenced deps
+- Support `SyncMode` enum to control caching behavior (cached, refresh analysis, redownload, full refresh)
 - Re-use existing in-memory view if one was already created for the same project input
 - Implement time-based cleanup of stale view directories
 - Support Windows junctions and *nix symlinks transparently
@@ -55,7 +54,16 @@ The tool call **is** the sync point. Freshness is communicated when the agent as
 
 ### 2. Service Owns Analysis Pipeline
 
-**Decision:** `SourcesViewService.sync(projectRoot, scopes?, fresh?, redownload?)` internally calls `DependencyAnalyzer`, `DependencyCacheService`, and `DependencySourcesDownloader`. Callers do NOT pass an `AnalyzerResult` — the service owns the entire pipeline end-to-end.
+**Decision:** `SourcesViewService.sync(projectRoot: Path, scopes: Set<String> = emptySet(), mode: SyncMode = SyncMode.CACHED): SessionView` internally calls `DependencyAnalyzer`, `DependencyCacheService`, and `DependencySourcesDownloader`. Callers do NOT pass an `AnalyzerResult` — the service owns the entire pipeline end-to-end.
+
+The `SyncMode` enum controls caching behavior:
+
+| Mode | Behavior |
+|------|----------|
+| CACHED | Use cached analysis and cached downloads. |
+| REFRESH_ANALYSIS | Re-run ORT dependency analysis; reuse cached downloads. |
+| REDOWNLOAD_SOURCES | Use cached analysis; re-download all sources. |
+| FULL_REFRESH | Re-run analysis AND re-download all sources. |
 
 **Rationale:** With A1, the MCP tool is the single entry point. Having callers pre-compute analysis adds complexity without benefit. The service can leverage `DependencyCacheService` internally for analysis result caching, making repeated calls fast. This also simplifies the tool interface: one call, one result.
 
@@ -134,7 +142,9 @@ data class ViewCacheKey(
 
 ### 9. Scope Filtering
 
-**Decision:** When the `scopes` parameter is provided to `sync`, the service filters dependencies by scope name using exact match (case-sensitive). Multiple scopes use OR logic — a dependency is included if its scope matches ANY of the specified scopes. Unknown scope names are silently ignored.
+**Decision:** When the `scopes` parameter is provided to `sync`, the service filters dependencies by scope name using suffix matching: a dependency scope `project:scopeName` matches a filter `scopeName` via `endsWith(":$userScope")`. Multiple scopes use OR logic — a dependency is included if its scope matches ANY of the specified scopes. Unknown scope names are silently ignored.
+
+Exact match (`depScope == userScope`) is also supported alongside suffix matching, allowing both plain scope names (e.g., `compileClasspath`) and Gradle-style prefixed scopes (e.g., `main:compileClasspath`) to be filtered.
 
 **Rationale:** Allows agents to request only the dependencies relevant to their task (e.g., `compileClasspath` only). OR logic is more intuitive for "give me all deps in these scopes."
 
@@ -187,8 +197,6 @@ In v1 of this change, symlinks point directly to CAS entry directories containin
 
 **Rationale:** ORT analysis is the primary bottleneck; parallelizing downloads and symlink creation reduces view creation latency. Coroutines provide structured concurrency that integrates well with the existing codebase.
 
-**Configuration:** The parallelism level is configurable via the environment variable `SOURCES_VIEW_PARALLELISM`. If not configured, it defaults to the number of available CPU cores.
-
 ### 15. Path Length Considerations
 
 **Decision:** The system shall document and handle Windows `MAX_PATH` (260 character) limitations gracefully.
@@ -237,8 +245,8 @@ flowchart TB
 | View keying (in memory) | `ViewCacheKey(normalizedProjectRoot, scopes)` |
 | CAS cleanup | None by design (immutable, append-only) |
 | Staleness detection | `check_dependencies()` — hashes dep declaration files vs stored depHash |
-| Freshness enforcement | `sync_dependencies(fresh=true)` — re-runs ORT analysis, reuses CAS |
-| Redownload enforcement | `sync_dependencies(redownload=true)` — re-downloads sources to new CAS entries |
+| Freshness enforcement | `sync_dependencies(mode = SyncMode.REFRESH_ANALYSIS)` — re-runs ORT analysis, reuses CAS |
+| Redownload enforcement | `sync_dependencies(mode = SyncMode.REDOWNLOAD_SOURCES)` — re-downloads sources to new CAS entries |
 
 ### What the Agent Must Do
 
@@ -258,7 +266,7 @@ flowchart TB
 | Symlink/junction count limits on some filesystems | Unlikely to hit limits (thousands of dependencies); monitor if issues arise |
 | Windows MAX_PATH (260 char) limitation | Document limitation; warn when paths exceed 200 chars; recommend short base paths |
 | Agent must remember viewPath across calls | Path is always available via `check_dependencies` or re-calling `sync_dependencies` (fast path) |
-| Agent may not call check before searching | Acceptable: views live 24h; agent can use stale data or call `fresh=true` when it matters |
+| Agent may not call check before searching | Acceptable: views live 24h; agent can use stale data or call `sync` with appropriate `SyncMode` when it matters |
 
 ## Migration Plan
 

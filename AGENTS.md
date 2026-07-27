@@ -58,6 +58,8 @@ Not-yet-supported items are marked with `[todo]`.
 - **MCP Design**: Return structured Markdown for LLM reasoning. Use Tooling API for stability. MCP tool descriptions must be self-sufficient enough for standalone use, while skills remain the primary "agentic" interface.
 - **Ambiguity Reporting**: Use "exact match -> unique prefix match -> ambiguous prefix match" flow for lookup tools.
 
+- **Integration Test Inclusion Rule**: When running the full test suite (e.g., before submitting a change or after completing a set of code changes), ALWAYS run both `./gradlew test` AND `./gradlew integrationTest`. Do not defer integration tests — run them together with unit tests as `./gradlew test integrationTest`, not just `./gradlew test` alone. Integration tests catch issues unit tests cannot, and skipping them is not acceptable final verification.
+
 ---
 
 ### General Mandates

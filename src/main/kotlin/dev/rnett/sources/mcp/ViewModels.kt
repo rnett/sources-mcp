@@ -4,6 +4,18 @@ import kotlinx.serialization.Serializable
 import java.nio.file.Path
 import java.time.Duration
 
+/** Controls the caching behavior of [SourcesViewService.sync]. */
+enum class SyncMode {
+    /** Use cached analysis and cached downloads. */
+    CACHED,
+    /** Re-run ORT dependency analysis; reuse cached downloads. */
+    REFRESH_ANALYSIS,
+    /** Use cached analysis; re-download all sources. */
+    REDOWNLOAD_SOURCES,
+    /** Re-run analysis AND re-download all sources. */
+    FULL_REFRESH,
+}
+
 @Serializable
 data class ViewManifest(
     val sessionId: String,

@@ -3,7 +3,10 @@
 > **Version**: 0.0.1-SNAPSHOT (bootstrapping phase — no backward compatibility)
 >
 > This roadmap identifies the remaining work to complete a v1 of the sources-mcp MCP server,
-> organized into phases. Each phase is a natural candidate for an OpenSpec change proposal.
+> organized into phases.
+>
+> **Status**: ✓ Phase 0 complete
+>
 
 ---
 

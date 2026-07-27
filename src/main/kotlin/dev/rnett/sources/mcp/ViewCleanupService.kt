@@ -27,8 +27,12 @@ import kotlin.io.path.readText
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
 class ViewCleanupService(
     private val env: SourcesMcpEnvironment,
-    private val maxAge: Duration = Duration.ofHours(24),
-    private val cleanupInterval: Duration = Duration.ofMinutes(60),
+    private val maxAge: Duration = Duration.ofHours(
+        System.getenv("SOURCES_VIEW_MAX_AGE_HOURS")?.toLongOrNull() ?: 24L
+    ),
+    private val cleanupInterval: Duration = Duration.ofMinutes(
+        System.getenv("SOURCES_VIEW_CLEANUP_INTERVAL_MINUTES")?.toLongOrNull() ?: 60L
+    ),
 ) {
     private val logger = LoggerFactory.getLogger(ViewCleanupService::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

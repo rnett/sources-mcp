@@ -11,7 +11,11 @@ The system SHALL create a unique session view directory under `viewsDir` for eac
 
 ### Requirement: In-memory view cache keyed by inputs
 
-The `SourcesViewService` SHALL maintain an in-memory `ConcurrentHashMap` mapping project inputs (normalized project root path + scopes set) to their corresponding `SessionView` reference. Subsequent calls to `sync` with the same inputs SHALL return the cached view without re-creating it. Calls to `check` do NOT populate the in-memory cache. When returning a cached view, the service SHALL verify that the view directory still exists on disk. If the directory has been removed, the cache entry SHALL be evicted and a new view SHALL be created.
+The `SourcesViewService` SHALL maintain an in-memory `ConcurrentHashMap` mapping project inputs (normalized project root path + scopes set) to their corresponding `SessionView` reference. Subsequent calls to `sync` with the same inputs SHALL return the cached view without re-creating it.
+
+When returning a cached view, the service SHALL verify that the view directory still exists on disk. If the directory has been removed (e.g., by cleanup), the cache entry SHALL be evicted and a new view SHALL be created.
+
+Calls to `check` do NOT populate the in-memory cache.
 
 #### Scenario: View cache hit
 
@@ -34,7 +38,7 @@ The `sync` method SHALL internally invoke `DependencyAnalyzer.analyzeDependencie
 
 #### Scenario: Sync performs analysis internally
 
-- **WHEN** `sync` is called with `mode=REFRESH_ANALYSIS or mode=FULL_REFRESH` or when no cached view exists
+- **WHEN** `sync` is called with `mode = SyncMode.REFRESH_ANALYSIS`, `mode = SyncMode.FULL_REFRESH`, or when no cached view exists
 - **THEN** the service invokes `DependencyAnalyzer` internally, leverages `DependencyCacheService` for caching, downloads sources via `DependencySourcesDownloader`, and creates the view
 
 ### Requirement: sync method with SyncMode enum
@@ -88,6 +92,8 @@ The `SourcesViewService` SHALL provide a `check(projectRoot: Path, scopes: Set<S
 - `dependencyCount: Int?` — number of dependencies in the stored manifest (null if no manifest)
 - `error: String?` — error message if check could not be completed (null on success)
 
+Calls to `check` do NOT populate the in-memory cache.
+
 #### Scenario: check with existing fresh view
 
 - **WHEN** `check` is called and a view exists with a `depHash` matching current dependency files
@@ -129,9 +135,9 @@ For each dependency package in the analysis result, the system SHALL create a sy
 
 ### Requirement: Scope filtering
 
-When the `scopes` parameter is provided to `sync`, the service SHALL filter dependencies by scope name using exact match (case-sensitive). Multiple scopes use OR logic — a dependency is included if its scope matches ANY of the specified scopes. Unknown scope names are silently ignored.
+When the `scopes` parameter is provided to `sync`, the service SHALL filter dependencies by scope name using suffix matching: a dependency scope `project:scopeName` matches a filter `scopeName` via `endsWith(":$userScope")`. Multiple scopes use OR logic — a dependency is included if its scope matches ANY of the specified scopes. Unknown scope names are silently ignored.
 
-Additionally, suffix matching is supported for Gradle-style project-prefixed scopes: a dependency scope `project:scopeName` matches a filter scope `scopeName`. This is implemented as `depScope == userScope || depScope.endsWith(":$userScope")`.
+Exact match (`depScope == userScope`) is also supported alongside suffix matching, allowing both plain scope names (e.g., `compileClasspath`) and Gradle-style prefixed scopes (e.g., `main:compileClasspath`) to be filtered.
 
 #### Scenario: Scope filtering with exact match
 

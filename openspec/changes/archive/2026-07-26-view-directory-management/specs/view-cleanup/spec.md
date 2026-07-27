@@ -2,7 +2,7 @@
 
 ### Requirement: Time-based pruning of stale views
 
-The system SHALL periodically scan the `viewsDir` and remove view directories older than a configurable maximum age (default: 24 hours). The maximum age and cleanup scan interval are configurable via constructor parameters (`maxAge`, default: 24 hours; `cleanupInterval`, default: 60 minutes). Environment variable configuration is deferred to a future configuration system.
+The system SHALL periodically scan the `viewsDir` and remove view directories older than a configurable maximum age (default: 24 hours). The maximum age is configurable via constructor parameters (`maxAge: Duration`, default: 24 hours). The cleanup scan interval is configurable via constructor parameters (`cleanupInterval: Duration`, default: 60 minutes).
 
 #### Scenario: Stale view removal
 
@@ -16,8 +16,7 @@ The system SHALL periodically scan the `viewsDir` and remove view directories ol
 
 ### Requirement: Session-to-view mapping for cleanup (optional)
 
-View directories contain a `manifest.json` with a `sessionId` field that identifies the session that created the view. The cleanup mechanism MAY use this field to correlate views with sessions, but time-based pruning is the primary
-mechanism. Session tracking is best-effort.
+View directories contain a `manifest.json` with a `sessionId` field that identifies the session that created the view. The cleanup mechanism MAY use this field to correlate views with sessions, but time-based pruning is the primary mechanism. Session tracking is best-effort.
 
 **sessionId Purpose:** The `sessionId` is a UUID generated when a view is created. It serves two purposes:
 

@@ -11,7 +11,7 @@ sync_dependencies(
   projectRoot: String,       # Absolute path to the project root directory
   scopes?: String[],         # Scope names to filter dependencies (OR logic). Empty/omitted = all dependencies.
   fresh?: Boolean,           # Re-run ORT analysis, re-use CAS downloads. Default: false.
-  redownload?: Boolean       # Re-download sources to new CAS entries. Default: false.
+  redownload?: Boolean       # Re-download sources to existing CAS entries. Default: false.
 ) → {
   viewPath: String,          # Absolute path to the view's sources/ directory
   sessionId: String,         # UUID identifying this view
@@ -21,6 +21,18 @@ sync_dependencies(
   scopes: String[]           # Scopes used for this view (empty = all)
 }
 ```
+
+**fresh/redownload to SyncMode Mapping:** Internally, the tool maps the `fresh` and `redownload` boolean parameters to `SyncMode` values via a `when` block:
+- `fresh=false, redownload=false` → `SyncMode.CACHED`
+- `fresh=true, redownload=false` → `SyncMode.REFRESH_ANALYSIS`
+- `fresh=false, redownload=true` → `SyncMode.REDOWNLOAD_SOURCES`
+- `fresh=true, redownload=true` → `SyncMode.FULL_REFRESH`
+
+The service's `sync()` method receives the mapped `SyncMode`, which controls caching behavior:
+- `CACHED` — Return cached view if available, otherwise create new view
+- `REFRESH_ANALYSIS` — Invalidate in-memory cache, re-run ORT analysis, re-use existing CAS downloads
+- `REDOWNLOAD_SOURCES` — Re-use cached ORT analysis, re-download sources
+- `FULL_REFRESH` — Invalidate both in-memory cache AND CAS entries, re-run full pipeline
 
 #### Scenario: Initial sync
 
@@ -56,17 +68,22 @@ The system SHALL provide an MCP tool `check_dependencies` that performs a lightw
 ```
 check_dependencies(
   projectRoot: String,        # Absolute path to the project root directory
-  scopes?: String[]           # Optional: scope names to filter view lookup. When provided, only views matching these scopes are checked. Default: select most recent view.
+  scopes?: String[]           # Optional: scope names to filter view lookup.
 ) → {
   viewExists: Boolean,       # Whether a view directory exists on disk for this project
   fresh: Boolean,            # Whether the stored depHash matches current dependency files
   age: String?,              # ISO-8601 duration since view creation (null if no view)
   depHash: String?,          # Stored hash from manifest (null if no view/manifest)
   currentDepHash: String,    # Freshly computed hash of current dependency files
-  dependencyCount: Int?,     # Number of dependencies in the stored manifest (null if no manifest)
+  dependencyCount: Int?,     # Number of dependencies in the stored manifest
   scopes: String[]           # Scopes of the view that was checked
 }
 ```
+
+**Behavior notes:**
+- When `scopes` is provided, the service checks views matching those scopes; when empty, selects by most recent timestamp.
+- Calls to `check` do NOT populate the in-memory cache. The service does not add the checked view to its cache as a side effect.
+- If `computeDepHash` encounters an I/O error reading dependency files, `currentDepHash` is returned as an empty string and other fields are null/false.
 
 #### Scenario: check with existing fresh view
 

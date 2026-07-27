@@ -5,6 +5,12 @@ import kotlin.io.path.Path
 import kotlin.io.path.absolute
 import kotlin.io.path.createDirectories
 
+/**
+ * Provides runtime configuration for the MCP environment.
+ *
+ * Directories are eagerly created at init to ensure the environment is ready when the service starts.
+ * This avoids lazy initialization races and ensures the directory structure exists before any tool call.
+ */
 data class SourcesMcpEnvironment(val workingDir: Path) {
     val cacheDir: Path = workingDir.resolve("cache")
     val analyzerCacheDir: Path = cacheDir.resolve("analyzer")

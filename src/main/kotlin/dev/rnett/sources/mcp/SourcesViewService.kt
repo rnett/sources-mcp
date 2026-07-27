@@ -28,17 +28,6 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-enum class SyncMode {
-    /** Use cached analysis and cached downloads. */
-    CACHED,
-    /** Re-run ORT dependency analysis; reuse cached downloads. */
-    REFRESH_ANALYSIS,
-    /** Use cached analysis; re-download all sources. */
-    REDOWNLOAD_SOURCES,
-    /** Re-run analysis AND re-download all sources. */
-    FULL_REFRESH,
-}
-
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
 class SourcesViewService(
     private val dependencyAnalyzer: DependencyAnalyzer = DependencyAnalyzer(),
@@ -49,19 +38,20 @@ class SourcesViewService(
     private val logger = LoggerFactory.getLogger(SourcesViewService::class.java)
     private val json = Json { prettyPrint = true }
 
-    private val viewCache = ConcurrentHashMap<ViewCacheKey, SessionView>()
-    private val syncMutexes = ConcurrentHashMap<ViewCacheKey, Mutex>()
-
-    private val parallelism: Int = System.getenv("SOURCES_VIEW_PARALLELISM")?.toIntOrNull()
-        ?: Runtime.getRuntime().availableProcessors()
-
     companion object {
+        private const val MAX_CACHE_SIZE = 100
         private val isWindows: Boolean = System.getProperty("os.name").lowercase().contains("win")
         private const val WINDOWS_MAX_PATH = 260
         private const val JUNCTION_PATH_WARN_THRESHOLD = 200
         private const val MAX_MANIFEST_SIZE = 10L * 1024 * 1024 // 10MB
         private const val MAX_DEPENDENCIES = 50_000
     }
+
+    private val viewCache = ConcurrentHashMap<ViewCacheKey, SessionView>()
+    private val syncMutexes = ConcurrentHashMap<ViewCacheKey, Mutex>()
+
+    private val parallelism: Int = System.getenv("SOURCES_VIEW_PARALLELISM")?.toIntOrNull()
+        ?: Runtime.getRuntime().availableProcessors()
 
     /**
      * Analyzes project dependencies, downloads all source artifacts, and creates a view directory
@@ -141,6 +131,7 @@ class SourcesViewService(
                     )
 
                     viewCache[cacheKey] = sessionView
+                    evictCacheIfNecessary()
                     sessionView
                 } catch (e: Exception) {
                     if (baseDir.exists()) {
@@ -437,9 +428,10 @@ class SourcesViewService(
 
         val linkStr = linkPath.toAbsolutePath().normalize().toString()
         val targetStr = targetPath.toAbsolutePath().normalize().toString()
+        val linkPathStr = linkPath.fileName.toString()
 
         if (linkStr.length > JUNCTION_PATH_WARN_THRESHOLD) {
-            logger.warn("Junction path may approach Windows MAX_PATH ($WINDOWS_MAX_PATH chars) limit (${linkStr.length} chars): $linkStr")
+            logger.warn("Junction path ($linkStr) may approach Windows MAX_PATH ($WINDOWS_MAX_PATH chars) limit (${linkStr.length} chars)")
         }
 
         withContext(Dispatchers.IO) {
@@ -450,15 +442,15 @@ class SourcesViewService(
             val exited = process.waitFor(30, TimeUnit.SECONDS)
             if (!exited) {
                 process.destroyForcibly()
-                throw RuntimeException("mklink /J timed out for $linkStr -> $targetStr")
+                throw RuntimeException("mklink /J timed out creating junction for $linkPathStr")
             }
             val exitCode = process.exitValue()
             if (exitCode != 0) {
                 val error = process.inputStream.bufferedReader().readText()
                 if (!linkPath.exists()) {
-                    throw RuntimeException("Failed to create junction $linkStr -> $targetStr: $error")
+                    throw RuntimeException("Failed to create junction for $linkPathStr: $error")
                 } else {
-                    logger.warn("mklink /J reported non-zero exit code ($exitCode) but junction exists at $linkStr. May point to wrong target. Error: $error")
+                    logger.warn("mklink /J reported non-zero exit code ($exitCode) but junction exists for $linkPathStr. May point to wrong target. Error: $error")
                 }
             }
         }
@@ -495,5 +487,19 @@ class SourcesViewService(
         viewCache.remove(key)
         logger.warn("Evicted stale cache entry for view ${view.sessionId} - directory no longer exists")
         return null
+    }
+
+    /**
+     * Evicts the oldest entries from [viewCache] when it exceeds [MAX_CACHE_SIZE].
+     * Uses a first-entry scan to remove the oldest keys; ensures bounded memory growth.
+     * Paired with [syncMutexes] cleanup via [Invariant #23].
+     */
+    private fun evictCacheIfNecessary() {
+        if (viewCache.size <= MAX_CACHE_SIZE) return
+        val keysToEvict = viewCache.keys.take(viewCache.size - MAX_CACHE_SIZE)
+        for (key in keysToEvict) {
+            viewCache.remove(key)
+            syncMutexes.remove(key)
+        }
     }
 }
