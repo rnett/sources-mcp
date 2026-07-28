@@ -41,7 +41,7 @@ class DependencyAnalyzerIntegrationTest {
 
         val result = analyzer.analyzeDependencies(project.root)
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertTrue(projects.any { it.id.type == "Gradle" }, "Should find Gradle project")
     }
 
@@ -56,7 +56,7 @@ class DependencyAnalyzerIntegrationTest {
 
         val result = analyzer.analyzeDependencies(project.root)
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertTrue(projects.any { it.id.type == "NPM" }, "Should find NPM project")
     }
 
@@ -86,7 +86,7 @@ class DependencyAnalyzerIntegrationTest {
 
         val result = analyzer.analyzeDependencies(project.root)
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertTrue(projects.any { it.id.type == "Maven" }, "Should find Maven project")
     }
 
@@ -100,7 +100,7 @@ class DependencyAnalyzerIntegrationTest {
 
         val result = analyzer.analyzeDependencies(project.root)
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertTrue(projects.any { it.id.type == "Gradle" }, "Should find Gradle project for Kotlin JVM")
     }
 
@@ -115,7 +115,7 @@ class DependencyAnalyzerIntegrationTest {
 
         val result = analyzer.analyzeDependencies(project.root)
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         // ORT might represent KMP as multiple projects or one project with multiple scopes depending on the manager
         assertTrue(projects.isNotEmpty(), "Should find projects for KMP")
         assertTrue(projects.any { it.id.type == "Gradle" }, "Should find Gradle project for KMP")
@@ -150,7 +150,7 @@ class DependencyAnalyzerIntegrationTest {
 
         val result = analyzer.analyzeDependencies(project.root)
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertTrue(projects.size >= 2, "Should find at least 2 projects in multi-module Gradle")
     }
 
@@ -218,7 +218,7 @@ class DependencyAnalyzerIntegrationTest {
 
         val result = analyzer.analyzeDependencies(project.root)
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertTrue(projects.any { it.id.name == "child" }, "Should find child project in Maven multi-module")
     }
 
@@ -248,7 +248,7 @@ class DependencyAnalyzerIntegrationTest {
 
         val result = analyzer.analyzeDependencies(project.root)
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertTrue(projects.any { it.id.type == "Cargo" }, "Should find Cargo project")
     }
 

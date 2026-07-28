@@ -5,6 +5,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.async
+import org.ossreviewtoolkit.analyzer.Analyzer
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -65,9 +66,11 @@ class SourcesViewServiceConcurrencyTest {
 
         val pkg = makePkg(makePkgId("concurrent-lib"))
         val result = makeMinimalAnalyzerResult(pkg)
+        val mockMf = mockk<Analyzer.ManagedFileInfo>()
+        every { mockMf.managedFiles } returns emptyMap()
         val mockAnalyzer = mockk<DependencyAnalyzer> {
-            every { analyzeDependencies(any(), any(), any()) } returns result
-            every { computeDepHash(any()) } returns "hash-concurrent"
+            every { analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mockMf)
+            every { computeDepHash(any<Path>(), any()) } returns "hash-concurrent"
         }
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {
             every { downloadSources(any(), any()) } returns tempDir.resolve("cas").also { it.createDirectories(); it.resolve("File.kt").writeText("") }
@@ -107,9 +110,11 @@ class SourcesViewServiceConcurrencyTest {
 
         val pkg = makePkg(makePkgId("diff-key-lib"))
         val result = makeMinimalAnalyzerResult(pkg)
+        val mockMf = mockk<Analyzer.ManagedFileInfo>()
+        every { mockMf.managedFiles } returns emptyMap()
         val mockAnalyzer = mockk<DependencyAnalyzer> {
-            every { analyzeDependencies(any(), any(), any()) } returns result
-            every { computeDepHash(any()) } returns "hash-diff-key"
+            every { analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mockMf)
+            every { computeDepHash(any<Path>(), any()) } returns "hash-diff-key"
         }
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {
             every { downloadSources(any(), any()) } returns tempDir.resolve("cas").also { it.createDirectories(); it.resolve("File.kt").writeText("") }
@@ -149,9 +154,11 @@ class SourcesViewServiceConcurrencyTest {
 
         val pkgs = (1..numPackages).map { makePkg(makePkgId("parallel-$it")) }
         val result = makeMinimalAnalyzerResult(*pkgs.toTypedArray())
+        val mockMf = mockk<Analyzer.ManagedFileInfo>()
+        every { mockMf.managedFiles } returns emptyMap()
         val mockAnalyzer = mockk<DependencyAnalyzer> {
-            every { analyzeDependencies(any(), any(), any()) } returns result
-            every { computeDepHash(any()) } returns "hash-parallel"
+            every { analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mockMf)
+            every { computeDepHash(any<Path>(), any()) } returns "hash-parallel"
         }
 
         val inFlight = AtomicInteger(0)

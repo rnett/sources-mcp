@@ -41,10 +41,10 @@ class DependencySourcesDownloaderTest {
         }
 
         val ortResult = analyzer.analyzeDependencies(projectDir)
-        println("Packages found: ${ortResult.packages.map { it.id.toCoordinates() }}")
+        println("Packages found: ${ortResult.result.packages.map { it.id.toCoordinates() }}")
 
-        val lodashPkg = ortResult.packages.find { it.id.name == "lodash" }
-            ?: throw IllegalStateException("lodash package not found. Found: ${ortResult.packages.map { it.id.toCoordinates() }}. Analyzer result issues: ${ortResult.issues}")
+        val lodashPkg = ortResult.result.packages.find { it.id.name == "lodash" }
+            ?: throw IllegalStateException("lodash package not found. Found: ${ortResult.result.packages.map { it.id.toCoordinates() }}. Analyzer result issues: ${ortResult.result.issues}")
 
         val casPath = downloader.downloadSources(lodashPkg)
 
@@ -78,9 +78,9 @@ class DependencySourcesDownloaderTest {
         }
 
         val ortResult = analyzer.analyzeDependencies(projectDir)
-        println("Packages found (Maven): ${ortResult.packages.map { it.id.toCoordinates() }}")
-        val lang3Pkg = ortResult.packages.find { it.id.name == "commons-lang3" }
-            ?: throw IllegalStateException("commons-lang3 package not found. Found: ${ortResult.packages.map { it.id.toCoordinates() }}. Analyzer result issues: ${ortResult.issues}")
+        println("Packages found (Maven): ${ortResult.result.packages.map { it.id.toCoordinates() }}")
+        val lang3Pkg = ortResult.result.packages.find { it.id.name == "commons-lang3" }
+            ?: throw IllegalStateException("commons-lang3 package not found. Found: ${ortResult.result.packages.map { it.id.toCoordinates() }}. Analyzer result issues: ${ortResult.result.issues}")
 
         val casPath = downloader.downloadSources(lang3Pkg)
 
@@ -105,7 +105,7 @@ class DependencySourcesDownloaderTest {
         }
 
         val ortResult = analyzer.analyzeDependencies(projectDir)
-        val slf4jPkg = ortResult.packages.find { it.id.name == "slf4j-api" }
+        val slf4jPkg = ortResult.result.packages.find { it.id.name == "slf4j-api" }
             ?: throw IllegalStateException("slf4j-api package not found")
 
         val casPath = downloader.downloadSources(slf4jPkg)
@@ -125,7 +125,7 @@ class DependencySourcesDownloaderTest {
         }
 
         val ortResult = analyzer.analyzeDependencies(projectDir)
-        val serdePkg = ortResult.packages.find { it.id.name == "serde" }
+        val serdePkg = ortResult.result.packages.find { it.id.name == "serde" }
             ?: throw IllegalStateException("serde package not found")
 
         val casPath = downloader.downloadSources(serdePkg)
@@ -145,8 +145,8 @@ class DependencySourcesDownloaderTest {
         }
 
         val ortResult = analyzer.analyzeDependencies(projectDir)
-        val lodashPkg = ortResult.packages.find { it.id.name == "lodash" }
-            ?: throw IllegalStateException("lodash package not found in stress test. Found: ${ortResult.packages.map { it.id.toCoordinates() }}")
+        val lodashPkg = ortResult.result.packages.find { it.id.name == "lodash" }
+            ?: throw IllegalStateException("lodash package not found in stress test. Found: ${ortResult.result.packages.map { it.id.toCoordinates() }}")
 
         val concurrency = 10
         val casPaths = (1..concurrency).map {

@@ -7,8 +7,15 @@ import org.ossreviewtoolkit.model.config.AnalyzerConfiguration
 import org.ossreviewtoolkit.model.config.RepositoryConfiguration
 import org.ossreviewtoolkit.model.utils.convertToDependencyGraph
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
+
+/**
+ * Result of analyzing dependencies, carrying both the analysis output
+ * and the managed files metadata used for caching.
+ */
+data class AnalyzeResult(val result: AnalyzerResult, val managedFiles: Analyzer.ManagedFileInfo)
 
 class DependencyAnalyzer(
     private val cacheService: DependencyCacheService = DependencyCacheService()
@@ -20,7 +27,7 @@ class DependencyAnalyzer(
         projectRoot: Path,
         packageManagerOptions: Map<String, Map<String, String>> = emptyMap(),
         force: Boolean = false
-    ): AnalyzerResult {
+    ): AnalyzeResult {
         require(projectRoot.exists()) { "Project root does not exist: $projectRoot" }
         require(projectRoot.isDirectory()) { "Project root is not a directory: $projectRoot" }
 
@@ -40,7 +47,7 @@ class DependencyAnalyzer(
         if (!force) {
             val cachedResult = cacheService.getCachedResult(managedFiles)
             if (cachedResult != null) {
-                return cachedResult
+                return AnalyzeResult(cachedResult, managedFiles)
             }
         }
 
@@ -55,13 +62,49 @@ class DependencyAnalyzer(
             throw RuntimeException("Dependency analysis failed with the following issues:\n$errorDetails")
         }
 
-        return cacheService.saveResult(managedFiles, ortResult)
+        return AnalyzeResult(cacheService.saveResult(managedFiles, ortResult), managedFiles)
     }
 
-    fun computeDepHash(projectRoot: Path): String {
-        val managedFiles = findProjectManagedFiles(projectRoot)
-        return DependencyCacheService.calculateCacheKey(managedFiles)
+    /**
+     * Computes a content-based hash of the managed source files for change detection.
+     *
+     * @param projectRoot absolute path to the project root directory.
+     * @param managedFiles optional pre-resolved managed files; when omitted, discovers
+     *   them from [projectRoot] using an internal TTL-cache to amortize repeated calls.
+     */
+    fun computeDepHash(projectRoot: Path, managedFiles: Analyzer.ManagedFileInfo? = null): String {
+        val mf = managedFiles ?: resolveManagedFilesCached(projectRoot)
+        return DependencyCacheService.calculateCacheKey(mf)
     }
+
+    /**
+     * Resolves managed files with a TTL-based cache keyed by project root.
+     * Prevents redundant [Analyzer.findManagedFiles] calls during sync/check cycles.
+     */
+    private fun resolveManagedFilesCached(projectRoot: Path): Analyzer.ManagedFileInfo {
+        val now = System.nanoTime()
+        val ttlNanos = TimeUnit.SECONDS.toNanos(60)
+
+        val cached = managedFilesCache.computeIfPresent(projectRoot) { _, entry ->
+            if (now - entry.first < ttlNanos) {
+                entry // Hit: within TTL
+            } else {
+                null // Expired: evict
+            }
+        }
+
+        val resolved = cached?.second ?: run {
+            // Cache miss or expired: re-resolve
+            findProjectManagedFiles(projectRoot)
+        }
+
+        // Ensure entry exists/refreshed with current timestamp
+        managedFilesCache.getOrPut(projectRoot) { now to resolved }
+
+        return resolved
+    }
+
+    private val managedFilesCache = mutableMapOf<Path, Pair<Long, Analyzer.ManagedFileInfo>>()
 
     private fun findProjectManagedFiles(projectRoot: Path) = Analyzer(AnalyzerConfiguration()).findManagedFiles(
         absoluteProjectPath = projectRoot.toFile(), // ORT API requires java.io.File

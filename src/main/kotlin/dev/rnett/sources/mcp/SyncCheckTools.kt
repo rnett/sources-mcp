@@ -187,7 +187,7 @@ class SyncCheckTools(
 
             try {
                 val scopes = (args["scopes"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()).toSet()
-                val stalenessCheck = viewService.check(projectRoot)
+                val stalenessCheck = viewService.check(projectRoot, scopes)
 
                 val output = buildString {
                     appendLine("## Dependencies Check")

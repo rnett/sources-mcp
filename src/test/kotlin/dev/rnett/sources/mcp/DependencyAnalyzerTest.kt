@@ -54,7 +54,7 @@ class DependencyAnalyzerTest {
         val result = analyzer.analyzeDependencies(tempDir)
 
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertNotNull(projects.find { it.id.type == "Gradle" })
     }
 
@@ -70,7 +70,7 @@ class DependencyAnalyzerTest {
         val result = analyzer.analyzeDependencies(project.root)
 
         assertNotNull(result)
-        val projects = result.projects
+        val projects = result.result.projects
         assertNotNull(projects.find { it.id.type == "NPM" })
     }
 
@@ -96,7 +96,7 @@ class DependencyAnalyzerTest {
         assertNotNull(result2)
 
         // Compare relevant parts of the result to ensure it's effectively the same
-        assertEquals(result1.projects.map { it.id }, result2.projects.map { it.id })
+        assertEquals(result1.result.projects.map { it.id }, result2.result.projects.map { it.id })
 
         // Modify file - should re-analyze
         tempDir.resolve("pom.xml").writeText(
@@ -113,8 +113,8 @@ class DependencyAnalyzerTest {
         val result3 = analyzer.analyzeDependencies(tempDir)
         assertNotNull(result3)
 
-        val projects1 = result1.projects
-        val projects3 = result3.projects
+        val projects1 = result1.result.projects
+        val projects3 = result3.result.projects
 
         println("Projects 1: ${projects1.map { it.id }}")
         println("Projects 3: ${projects3.map { it.id }}")

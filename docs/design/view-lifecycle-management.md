@@ -69,7 +69,7 @@ Environment variable controls behavior: external view, project symlink, or both.
 
 ### Lifecycle Model
 
-The canonical lifecycle model is documented in the [design.md](../../openspec/changes/view-directory-management/design.md) specification. The diagram below is a simplified agent-facing view of the same workflow; for the complete model including server background components (ViewCleanupService, in-memory cache lifecycle), refer to the canonical design.md diagram.
+The canonical lifecycle model is documented in the [design.md](../../openspec/changes/archive/2026-07-26-view-directory-management/design.md) specification. The diagram below is a simplified agent-facing view of the same workflow; for the complete model including server background components (ViewCleanupService, in-memory cache lifecycle), refer to the canonical design.md diagram.
 
 ```mermaid
 flowchart TB
@@ -121,4 +121,4 @@ flowchart TB
 
 - [UX Rethink Summary](../research/ux-rethink-summary.md) — original brainstorming of approaches
 - [UX Rethink Brainstorm](../research/ux-rethink-brainstorm.md) — full brainstorm details
-- [View Directory Management (openspec)](../../openspec/changes/view-directory-management/) — detailed behavioral specs
+- [View Directory Management (openspec)](../../openspec/changes/archive/2026-07-26-view-directory-management/) — detailed behavioral specs

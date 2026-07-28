@@ -7,6 +7,7 @@ import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CheckDependenciesIntegrationTest {
@@ -71,7 +72,7 @@ class CheckDependenciesIntegrationTest {
         val check = service.check(projectDir)
 
         assertTrue(check.viewExists)
-        assertTrue(!check.fresh)
+        assertFalse(check.fresh)
         assertNotNull(check.depHash)
         assertNotEquals(check.depHash, check.currentDepHash)
         assertNotNull(check.dependencyCount)

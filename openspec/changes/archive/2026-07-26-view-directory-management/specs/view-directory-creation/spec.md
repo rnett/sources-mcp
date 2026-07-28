@@ -22,7 +22,7 @@ Calls to `check` do NOT populate the in-memory cache.
 - **WHEN** `sync` is called with project inputs (root + scopes) that have an existing cached view
 - **THEN** the cached `SessionView` is returned immediately
 
-#### Scenario: Cached view re-validated on disk
+### Requirement: Stale cache entry validation
 
 - **WHEN** `sync` is called with inputs that have a cached view BUT the view directory has been deleted from disk (e.g., by cleanup)
 - **THEN** the cache entry is evicted and a new view is created
@@ -135,7 +135,7 @@ For each dependency package in the analysis result, the system SHALL create a sy
 
 ### Requirement: Scope filtering
 
-When the `scopes` parameter is provided to `sync`, the service SHALL filter dependencies by scope name using suffix matching: a dependency scope `project:scopeName` matches a filter `scopeName` via `endsWith(":$userScope")`. Multiple scopes use OR logic — a dependency is included if its scope matches ANY of the specified scopes. Unknown scope names are silently ignored.
+When the `scopes` parameter is provided to `sync`, the service SHALL filter dependencies by scope name using suffix matching: a dependency scope `project:scopeName` matches a filter `scopeName` via `endsWith(":$userScope")`. This means, for example, `compile` matches both `:compile` and `test:compile`. Multiple scopes use OR logic — a dependency is included if its scope matches ANY of the specified scopes. Unknown scope names are silently ignored.
 
 Exact match (`depScope == userScope`) is also supported alongside suffix matching, allowing both plain scope names (e.g., `compileClasspath`) and Gradle-style prefixed scopes (e.g., `main:compileClasspath`) to be filtered.
 
@@ -161,7 +161,7 @@ The view service SHALL generate a `manifest.json` in each view directory contain
 **`casKey` Format:** The `casKey` is the content hash key used to store the dependency in CAS. It follows the format `{algorithm}-{hash}` where:
 - `algorithm` is the hash algorithm used (e.g., `SHA256`)
 - `hash` is the lowercase hex-encoded content hash of the dependency source directory
-- Example: `SHA256-2c26b46b68ffc6dce2ec4174022e5c9a7e3e1c5c5d8c8f8a8b8c8d8e8f0a1b2c3d`
+- Example: `SHA-1-a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b`
 
 **`depHash` Computation:** The `depHash` SHALL be computed by hashing the same managed files identified by ORT's `findManagedFiles`, ensuring consistency between analysis caching and staleness detection.
 

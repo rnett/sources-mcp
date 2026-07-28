@@ -71,31 +71,38 @@ class SourcesViewService(
     ): SessionView {
         val cacheKey = ViewCacheKey.create(projectRoot, scopes)
 
-        // Evict from in-memory cache only when analysis is being refreshed.
-        // REDOWNLOAD_SOURCES re-downloads but reuses cached analysis — no need to evict.
+        // Evict from in-memory cache only when analysis needs refreshing.
+        // REDOWNLOAD_SOURCES reuses cached analysis — let the caller reach download code but
+        // bypass the early-return cache hit for that mode.
         if (mode == SyncMode.REFRESH_ANALYSIS || mode == SyncMode.FULL_REFRESH) {
             viewCache.remove(cacheKey)
         }
 
-        getValidCachedView(cacheKey)?.let { return it }
+        // REDOWNLOAD_SOURCES proceeds past the cache check to force re-download while reusing analysis.
+        if (mode != SyncMode.REDOWNLOAD_SOURCES) {
+            getValidCachedView(cacheKey)?.let { return it }
+        }
 
         val mutex = syncMutexes.computeIfAbsent(cacheKey) { Mutex() }
         return try {
             mutex.withLock {
-                getValidCachedView(cacheKey)?.let { return@withLock it }
-
-                val result = dependencyAnalyzer.analyzeDependencies(
+                // REDOWNLOAD_SOURCES bypasses the cached-view shortcut to force re-download.
+                if (mode != SyncMode.REDOWNLOAD_SOURCES) {
+                    getValidCachedView(cacheKey)?.let { return@withLock it }
+                }
+                val analyzeResult = dependencyAnalyzer.analyzeDependencies(
                     projectRoot,
                     force = mode == SyncMode.REFRESH_ANALYSIS || mode == SyncMode.FULL_REFRESH
                 )
 
-                val filteredPackages = filterPackagesByScopes(result, scopes)
+                val filteredPackages = filterPackagesByScopes(analyzeResult.result, scopes)
 
                 val sessionId = UUID.randomUUID().toString()
                 val baseDir = env.viewsDir.resolve(sessionId)
                 val sourcesDir = baseDir.resolve("sources")
 
-                val depHash = dependencyAnalyzer.computeDepHash(projectRoot)
+                // Reuse managed files from analyzeDependencies — avoids duplicate findManagedFiles call (Invariant #29).
+                val depHash = dependencyAnalyzer.computeDepHash(projectRoot, analyzeResult.managedFiles)
 
                 try {
                     baseDir.createDirectories()
@@ -133,6 +140,8 @@ class SourcesViewService(
                     viewCache[cacheKey] = sessionView
                     evictCacheIfNecessary()
                     sessionView
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     if (baseDir.exists()) {
                         baseDir.deleteRecursively()
@@ -194,6 +203,13 @@ class SourcesViewService(
         sourcesDir: Path,
         redownload: Boolean
     ): Pair<List<ViewDependency>, List<String>> = coroutineScope {
+        /**
+         * Bounded-concurrency strategy: Invariant #20.
+         * `parallelism` defaults to [Runtime.getRuntime].availableProcessors().
+         * chunked(N) partitions packages into groups of at most N; each group is processed sequentially
+         * while its items run in parallel via async/awaitAll. This guarantees no more than N coroutines
+         * execute concurrently at any point.
+         */
         val results = packages.chunked(parallelism.coerceAtLeast(1)).flatMap { chunk ->
             chunk.map { pkg ->
                 async {
