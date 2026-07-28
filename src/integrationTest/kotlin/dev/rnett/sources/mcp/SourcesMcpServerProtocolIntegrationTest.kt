@@ -1,0 +1,318 @@
+package dev.rnett.sources.mcp
+
+import io.modelcontextprotocol.kotlin.sdk.ExperimentalMcpApi
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.testing.ChannelTransport
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
+import kotlin.io.path.exists
+import kotlin.io.path.createDirectories
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * The process-level env var is read once per JVM fork. Per-test isolation is achieved via unique fixture
+ * subdirectories, not env var mutation.
+ */
+@OptIn(ExperimentalMcpApi::class, ExperimentalPathApi::class)
+class SourcesMcpServerProtocolIntegrationTest {
+    private val env by lazy { SourcesMcpEnvironment.fromEnv() }
+
+    @TempDir
+    lateinit var fixtureRoot: Path
+
+    private lateinit var projectDir: Path
+
+    @BeforeEach
+    fun createProject() {
+        projectDir = fixtureRoot.resolve("project")
+        createNpmProject(projectDir, "sources-mcp-protocol-test", "lodash" to "4.17.21")
+    }
+
+    @AfterEach
+    fun deleteProject() {
+        projectDir.deleteRecursively()
+    }
+
+    @Test
+    fun listsRegisteredTools() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val toolNames = fixture.client.listTools().tools.map { it.name }.toSet()
+
+            assertTrue("sync_dependencies" in toolNames)
+            assertTrue("check_dependencies" in toolNames)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun checkDependenciesReturnsRenderedMarkdown() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        val expectedHash = DependencyAnalyzer(DependencyCacheService(env)).computeDepHash(projectDir)
+        try {
+            fixture.connect()
+
+            val result = fixture.client.callTool(
+                name = "check_dependencies",
+                arguments = mapOf("projectRoot" to projectDir.toString()),
+            )
+            val markdown = result.markdown()
+            val fields = markdown.renderedFields()
+
+            assertFalse(result.isError == true)
+            assertContains(markdown, "## Dependencies Check")
+            assertEquals("false", fields["viewExists"])
+            assertEquals("false", fields["fresh"])
+            assertEquals("N/A", fields["age"])
+            assertEquals("N/A", fields["depHash"])
+            assertEquals(expectedHash, fields["currentDepHash"])
+            assertEquals("N/A", fields["dependencyCount"])
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun syncDependenciesReturnsRenderedMarkdownAndCreatesView() = runTest(timeout = 2.minutes) {
+        val expectedDependencyCount = 1
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val result = fixture.client.callTool(
+                name = "sync_dependencies",
+                arguments = mapOf("projectRoot" to projectDir.toString()),
+            )
+            val markdown = result.markdown()
+            val fields = markdown.renderedFields()
+
+            assertFalse(result.isError == true)
+            assertContains(markdown, "## Dependencies Synced")
+            val sessionId = assertNotNull(fields["sessionId"])
+            assertNotNull(runCatching { UUID.fromString(sessionId) }.getOrNull(), "sessionId should be a UUID")
+            assertEquals(expectedDependencyCount, fields["dependencyCount"]?.toInt(), markdown)
+
+            val viewPath = assertNotNull(fields["viewPath"]).let(Path::of)
+            val expectedViewPath = env.viewsDir.resolve(sessionId).resolve("sources").toAbsolutePath().normalize()
+            assertTrue(viewPath.isAbsolute, "the rendered viewPath should be absolute")
+            assertTrue(viewPath.exists(), "sync_dependencies should create the rendered viewPath")
+            assertEquals(expectedViewPath, viewPath.toAbsolutePath().normalize())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun missingProjectRootReturnsErrorResult() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val result = fixture.client.callTool("check_dependencies", emptyMap())
+
+            assertTrue(result.isError == true)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun stopBeforeConnectionIsSafe() = runTest(timeout = 2.minutes) {
+        SourcesMcpServer(env).stop()
+    }
+
+    @Test
+    fun initializationReportsBuildConfigVersion() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            assertEquals(buildConfigAppVersion(), fixture.client.serverVersion?.version)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun repeatedStopAfterActiveConnectionIsSafe() = runTest(timeout = 2.minutes) {
+        val server = SourcesMcpServer(env)
+        val fixture = McpServerFixture(server)
+        try {
+            fixture.connect()
+            assertTrue(fixture.client.listTools().tools.isNotEmpty())
+            fixture.client.close()
+
+            server.stop()
+            server.stop()
+        } finally {
+            server.stop()
+        }
+    }
+
+
+    @Test
+    fun concurrentConnectionsBuildServerOnce() = runTest(timeout = 2.minutes) {
+        val constructionCount = AtomicInteger()
+        val constructionStarted = CompletableDeferred<Unit>()
+        val releaseConstruction = CompletableDeferred<Unit>()
+        val server = object : SourcesMcpServer(env) {
+            override suspend fun buildServer(): Server {
+                constructionCount.incrementAndGet()
+                constructionStarted.complete(Unit)
+                releaseConstruction.await()
+                return super.buildServer()
+            }
+        }
+        val firstFixture = McpServerFixture(server)
+        val secondFixture = McpServerFixture(server)
+
+        try {
+            val firstConnection = async { firstFixture.connect() }
+            constructionStarted.await()
+            val secondConnection = async { secondFixture.connect() }
+            yield()
+
+            assertEquals(1, constructionCount.get())
+            assertFalse(secondConnection.isCompleted, "the second connection should wait for the initialization mutex")
+
+            releaseConstruction.complete(Unit)
+            assertNotNull(firstConnection.await())
+            assertNotNull(secondConnection.await())
+            assertEquals(1, constructionCount.get())
+            assertTrue(firstFixture.client.listTools().tools.isNotEmpty())
+            assertTrue(secondFixture.client.listTools().tools.isNotEmpty())
+        } finally {
+            firstFixture.client.close()
+            secondFixture.client.close()
+            server.stop()
+        }
+    }
+
+    @Test
+    fun connectionAfterStopFailsWithoutBuildingServer() = runTest(timeout = 2.minutes) {
+        val constructionCount = AtomicInteger()
+        val server = object : SourcesMcpServer(env) {
+            override suspend fun buildServer(): Server {
+                constructionCount.incrementAndGet()
+                return super.buildServer()
+            }
+        }
+        server.stop()
+        val transports = ChannelTransport.createLinkedPair()
+
+        val failure = assertFailsWith<IllegalStateException> {
+            server.connect(transports.serverTransport)
+        }
+
+        assertEquals("Server has been stopped", failure.message)
+        assertEquals(0, constructionCount.get())
+    }
+
+    @Test
+    fun stopDuringConnectionWaitsForSessionCreationThenCloses() = runTest(timeout = 2.minutes) {
+        val constructionStarted = CompletableDeferred<Unit>()
+        val releaseConstruction = CompletableDeferred<Unit>()
+        val initialCleanup = CountDownLatch(1)
+        val cleanupService = RecordingCleanupService(env, initialCleanup, Duration.ofMillis(20))
+        val server = object : SourcesMcpServer(env, cleanupService) {
+            override suspend fun buildServer(): Server {
+                constructionStarted.complete(Unit)
+                releaseConstruction.await()
+                return super.buildServer()
+            }
+        }
+        val connectionTransports = ChannelTransport.createLinkedPair()
+        val sessionClosed = CompletableDeferred<Unit>()
+
+        val connection = async { server.connect(connectionTransports.serverTransport) }
+        constructionStarted.await()
+        val stopJob = launch { server.stop() }
+        yield()
+
+        assertFalse(stopJob.isCompleted, "stop should wait while connection construction holds the mutex")
+
+        releaseConstruction.complete(Unit)
+        val session = connection.await()
+        session.onClose { sessionClosed.complete(Unit) }
+        stopJob.join()
+
+        assertTrue(stopJob.isCompleted)
+        sessionClosed.await()
+        initialCleanup.await(2, TimeUnit.SECONDS)
+        val callsAtStop = cleanupService.cleanupCalls.get()
+        val expiredView = createExpiredView(env.viewsDir, "after-interleaved-stop")
+        Thread.sleep(100)
+        assertEquals(callsAtStop, cleanupService.cleanupCalls.get())
+        assertTrue(expiredView.exists(), "cleanup should be stopped after the interleaved shutdown")
+
+        val afterStopTransports = ChannelTransport.createLinkedPair()
+        val failure = assertFailsWith<IllegalStateException> {
+            server.connect(afterStopTransports.serverTransport)
+        }
+        assertEquals("Server has been stopped", failure.message)
+    }
+
+    private fun io.modelcontextprotocol.kotlin.sdk.types.CallToolResult.markdown(): String =
+        content.filterIsInstance<TextContent>().joinToString("\n") { it.text }
+
+    private fun String.renderedFields(): Map<String, String> = lineSequence()
+        .mapNotNull { line ->
+            val separator = line.indexOf(": ")
+            if (separator < 0) null else line.substring(0, separator) to line.substring(separator + 2)
+        }
+        .toMap()
+
+    private fun createExpiredView(viewsDir: Path, name: String): Path {
+        val viewDir = viewsDir.resolve(name)
+        viewDir.createDirectories()
+        val oldTimestamp = Instant.now().minusSeconds(7200)
+        viewDir.resolve("manifest.json").writeText(
+            """{"sessionId":"test","timestamp":"$oldTimestamp","projectRoot":"fixture","scopes":[],"depHash":"abc","dependencies":[]}"""
+        )
+        return viewDir
+    }
+
+    private fun buildConfigAppVersion(): String =
+        Class.forName("dev.rnett.sources.mcp.BuildConfig").getField("APP_VERSION").get(null) as String
+
+    private class RecordingCleanupService(
+        env: SourcesMcpEnvironment,
+        private val initialCleanup: CountDownLatch,
+        cleanupInterval: Duration,
+    ) : ViewCleanupService(env, maxAge = Duration.ofSeconds(1), cleanupInterval = cleanupInterval) {
+        val cleanupCalls = AtomicInteger()
+
+        override fun cleanup() {
+            super.cleanup()
+            cleanupCalls.incrementAndGet()
+            initialCleanup.countDown()
+        }
+    }
+}

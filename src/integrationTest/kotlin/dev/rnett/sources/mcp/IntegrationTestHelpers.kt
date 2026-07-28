@@ -1,6 +1,7 @@
 package dev.rnett.sources.mcp
 
 import java.nio.file.Path
+import java.util.UUID
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -47,6 +48,16 @@ fun createNpmProject(dir: Path, name: String, dependency: Pair<String, String>) 
         }
         """.trimIndent()
     )
+}
+
+/**
+ * Creates a project directory beneath the process-level integration-test working directory.
+ *
+ * The environment variable is immutable for the JVM fork; isolation comes from this unique child directory.
+ */
+fun createUniqueIntegrationProject(testName: String): Path {
+    val workingDir = SourcesMcpEnvironment.fromEnv().workingDir
+    return workingDir.resolve("$testName-${UUID.randomUUID()}").also { it.createDirectories() }
 }
 
 fun createGradleProject(dir: Path, name: String, dependency: String) {

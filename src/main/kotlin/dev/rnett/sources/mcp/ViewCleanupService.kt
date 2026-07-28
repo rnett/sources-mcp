@@ -1,5 +1,6 @@
 package dev.rnett.sources.mcp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,7 +26,7 @@ import kotlin.io.path.deleteRecursively
 import kotlin.io.path.readText
 
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
-class ViewCleanupService(
+open class ViewCleanupService(
     private val env: SourcesMcpEnvironment,
     private val maxAge: Duration = Duration.ofHours(
         System.getenv("SOURCES_VIEW_MAX_AGE_HOURS")?.toLongOrNull() ?: 24L
@@ -39,17 +40,25 @@ class ViewCleanupService(
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * Performs an initial synchronous cleanup scan, then starts a background
-     * scheduled cleanup that runs at [cleanupInterval].
+     * Starts the initial cleanup scan and subsequent scheduled cleanups in the background.
      */
     fun start() {
-        cleanup()
         scope.launch {
+            runCleanupSafely()
             while (isActive) {
                 delay(cleanupInterval.toMillis())
                 if (!isActive) break
-                cleanup()
+                runCleanupSafely()
             }
+        }
+    }
+
+    private fun runCleanupSafely() {
+        try {
+            cleanup()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            logger.warn("View cleanup scan failed, will retry on next cycle", e)
         }
     }
 
@@ -64,7 +73,7 @@ class ViewCleanupService(
      * Scans the views directory and removes view directories older than [maxAge].
      * Errors during deletion are logged and retried on the next cycle.
      */
-    fun cleanup() {
+    open fun cleanup() {
         val cutoff = Instant.now() - maxAge
         val viewsDir = env.viewsDir
 

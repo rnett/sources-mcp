@@ -2,10 +2,14 @@ package dev.rnett.sources.mcp
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
@@ -109,26 +113,87 @@ class ViewCleanupServiceTest {
         val viewsDir = env.viewsDir
         val service = ViewCleanupService(env, maxAge = Duration.ofSeconds(1))
 
-        val viewDir = viewsDir.resolve("start-cleanup-view")
-        viewDir.createDirectories()
-        val oldTimestamp = Instant.now().minusSeconds(7200)
-        viewDir.resolve("manifest.json").writeText("""{"sessionId": "test", "timestamp": "$oldTimestamp", "projectRoot": "/tmp", "scopes": [], "depHash": "abc", "dependencies": []}""")
+        val viewDir = createExpiredView(viewsDir, "start-cleanup-view")
 
         service.start()
-        service.stop()
+        try {
+            assertTrue(waitUntil { !viewDir.exists() }, "start() should perform initial cleanup asynchronously")
+        } finally {
+            service.stop()
+        }
+    }
 
-        assertFalse(viewDir.exists(), "start() should perform initial cleanup synchronously")
+    @Test
+    fun testPeriodicCleanupPrunesExpiredViews() {
+        val env = SourcesMcpEnvironment(tempDir)
+        val initialCleanup = CountDownLatch(1)
+        val service = RecordingCleanupService(
+            env = env,
+            cleanupInterval = Duration.ofMillis(25),
+            initialCleanup = initialCleanup,
+        )
+
+        service.start()
+        try {
+            assertTrue(initialCleanup.await(2, TimeUnit.SECONDS), "initial cleanup should complete")
+            val viewDir = createExpiredView(env.viewsDir, "periodic-cleanup-view")
+
+            assertTrue(waitUntil { !viewDir.exists() }, "periodic cleanup should prune an expired view")
+            assertTrue(service.cleanupCalls.get() >= 2, "cleanup should run again after the initial scan")
+        } finally {
+            service.stop()
+        }
+    }
+
+    @Test
+    fun testCleanupSchedulerRecoversAfterInitialFailure() {
+        val env = SourcesMcpEnvironment(tempDir)
+        val secondCleanupCompleted = CountDownLatch(1)
+        val service = FailingFirstCleanupService(
+            env = env,
+            cleanupInterval = Duration.ofMillis(25),
+            secondCleanupCompleted = secondCleanupCompleted,
+        )
+        val viewDir = createExpiredView(env.viewsDir, "recovery-cleanup-view")
+
+        service.start()
+        try {
+            assertTrue(secondCleanupCompleted.await(2, TimeUnit.SECONDS), "cleanup should retry after the initial scan fails")
+            assertFalse(viewDir.exists(), "the retry should prune the expired view")
+            assertTrue(service.cleanupCalls.get() >= 2, "cleanup should run at least twice")
+        } finally {
+            service.stop()
+        }
+    }
+    @Test
+    fun testStopPreventsPeriodicCleanup() {
+        val env = SourcesMcpEnvironment(tempDir)
+        val initialCleanup = CountDownLatch(1)
+        val cleanupInterval = Duration.ofMillis(50)
+        val service = RecordingCleanupService(
+            env = env,
+            cleanupInterval = cleanupInterval,
+            initialCleanup = initialCleanup,
+        )
+
+        service.start()
+        assertTrue(initialCleanup.await(2, TimeUnit.SECONDS), "initial cleanup should complete")
+        service.stop()
+        val callsAtStop = service.cleanupCalls.get()
+        val viewDir = createExpiredView(env.viewsDir, "stopped-cleanup-view")
+
+        Thread.sleep(cleanupInterval.toMillis() * 3)
+
+        assertTrue(viewDir.exists(), "an expired view created after stop() must not be pruned")
+        assertTrue(service.cleanupCalls.get() == callsAtStop, "stop() should prevent later cleanup calls")
     }
 
     @Test
     fun testStopIsNoOpOnUnstartedService() {
         val env = SourcesMcpEnvironment(tempDir)
-        val viewsDir = env.viewsDir
-
         val service = ViewCleanupService(env, maxAge = Duration.ofHours(24))
-        // stop() on a never-started service should not throw or hang
+
         service.stop()
-        // If we reach here without exception, test passes
     }
 
     // --- readTimestamp fallback tests ---
@@ -158,5 +223,51 @@ class ViewCleanupServiceTest {
 
         service.cleanup()
         assertTrue(viewDir.exists(), "View with no manifest should not crash cleanup")
+    }
+
+    private fun createExpiredView(viewsDir: Path, name: String): Path {
+        val viewDir = viewsDir.resolve(name)
+        viewDir.createDirectories()
+        val oldTimestamp = Instant.now().minusSeconds(7200)
+        viewDir.resolve("manifest.json").writeText("""{"sessionId": "test", "timestamp": "$oldTimestamp", "projectRoot": "/tmp", "scopes": [], "depHash": "abc", "dependencies": []}""")
+        return viewDir
+    }
+
+    private fun waitUntil(timeout: Duration = Duration.ofSeconds(2), condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + timeout.toNanos()
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(10)
+        }
+        return condition()
+    }
+
+    private class RecordingCleanupService(
+        env: SourcesMcpEnvironment,
+        cleanupInterval: Duration,
+        private val initialCleanup: CountDownLatch,
+    ) : ViewCleanupService(env, maxAge = Duration.ofSeconds(1), cleanupInterval = cleanupInterval) {
+        val cleanupCalls = AtomicInteger()
+
+        override fun cleanup() {
+            super.cleanup()
+            cleanupCalls.incrementAndGet()
+            initialCleanup.countDown()
+        }
+    }
+
+    private class FailingFirstCleanupService(
+        env: SourcesMcpEnvironment,
+        cleanupInterval: Duration,
+        private val secondCleanupCompleted: CountDownLatch,
+    ) : ViewCleanupService(env, maxAge = Duration.ofSeconds(1), cleanupInterval = cleanupInterval) {
+        val cleanupCalls = AtomicInteger()
+
+        override fun cleanup() {
+            val invocation = cleanupCalls.incrementAndGet()
+            if (invocation == 1) throw IOException("simulated cleanup scan failure")
+            super.cleanup()
+            secondCleanupCompleted.countDown()
+        }
     }
 }

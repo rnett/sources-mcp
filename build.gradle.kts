@@ -108,6 +108,8 @@ dependencies {
     api(libs.ort.downloader)
     api(libs.bundles.ort.plugins.packagemanagers)
 
+    testImplementation(libs.mcp.sdk.testing)
+
     testFixturesApi(project)
     testFixturesApi(libs.ort.model)
     testFixturesApi(libs.ort.analyzer)
@@ -144,6 +146,7 @@ testing {
             dependencies {
                 implementation(project())
                 implementation(project.dependencies.testFixtures(project()))
+                implementation(libs.mcp.sdk.testing)
             }
 
 
@@ -151,6 +154,10 @@ testing {
                 all {
                     testTask.configure {
                         maxParallelForks = if (isCI) 3 else 8
+                        environment(
+                            "SOURCES_MCP_WORKING_DIR",
+                            layout.buildDirectory.dir("test-workdir").get().asFile.absolutePath,
+                        )
                         if (isCI) {
                             mustRunAfter("test")
                         } else {
