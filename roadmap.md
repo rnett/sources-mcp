@@ -5,14 +5,14 @@
 > This roadmap identifies the remaining work to complete a v1 of the sources-mcp MCP server,
 > organized into phases.
 >
-> **Status**: ✓ Phase 0 complete
+> **Status**: ✓ Phases 0, 1, and 2a complete; Phase 2b deferred; Phases 3–6 future
 >
 
 ---
 
 ## Phase 0: Fix Critical Review Findings (Round 3)
 
-**Before any new work, fix the 47 remaining actionable issues from review round #3.**
+**Status**: COMPLETE (`dfa7b50`) — all 47 actionable issues from review round #3 were resolved.
 
 | Priority | Items | Effort |
 |----------|-------|--------|
@@ -22,14 +22,16 @@
 | **Tech Debt** (26) | Duplicate `findManagedFiles` calls, unbounded mutex registry, missing `runBlocking` guards, unbounded coroutine objects, subprocess timeouts, vendored MCP SDK files, error messages exposing absolute paths, missing concurrency/deserialization tests, etc. | 4-6 hours |
 | **Invariants** (14) | Add proposed invariants #18–#32 to `AGENTS.md` covering subprocess timeout, cancellation propagation, cache boundedness, etc. | 30 min |
 
-**Total**: ~8-12 hours (47 findings)
+**Completed scope**: 47 findings (~8-12 hours estimated)
 
 ---
 
 ## Phase 1: Bootstrap the MCP Server
 
-The `SyncCheckTools` class that registers `sync_dependencies` and `check_dependencies` MCP tools
-exists, but the server bootstrap wiring to actually start and serve them isn't complete.
+**Status**: COMPLETE (`59dbb2d`)
+
+The `SyncCheckTools` class registers the `sync_dependencies` and `check_dependencies` MCP tools,
+and the server bootstrap wiring starts and serves them.
 
 ### Items
 
@@ -53,9 +55,10 @@ exists, but the server bootstrap wiring to actually start and serve them isn't c
 
 ## Phase 2a: Normalization Pipeline
 
-The `NormalizationService` exists as a no-op placeholder. The 8-step normalization pipeline
-(steps 1-7, 9) from `NORMALIZATION.md` needs implementation. Step 8 (KMP cross-artifact
-deduplication) is deferred to Phase 2b.
+**Status**: COMPLETE (`6dd531c`)
+
+The 8-step `NormalizationService` pipeline (steps 1-7, 9) from `NORMALIZATION.md` is implemented.
+Step 8 (KMP cross-artifact deduplication) remains deferred to Phase 2b.
 
 ### Scope (from NORMALIZATION.md, excluding deferred step 8)
 
@@ -84,7 +87,7 @@ deduplication) is deferred to Phase 2b.
 
 **Prerequisites**: Phase 0, Phase 1
 
-**OpenSpec proposal**: `normalization-pipeline` (created and validated)
+**OpenSpec change**: `normalization-pipeline` (archived at `openspec/changes/archive/2026-07-28-normalization-pipeline/`)
 
 ---
 
@@ -220,13 +223,6 @@ dependencies on Phase 0 for correct compilation of integration tests.
 
 ## Recommended Next OpenSpec Proposal
 
-**Start with Phase 0** — the review-resolution fixes. These block all further work by:
+**Phases 0, 1, and 2a are complete.** Phase 2b remains deferred.
 
-1. Preventing integration tests from compiling (#1)
-2. Making core features (`forceRedownload`, `REDOWNLOAD_SOURCES`, `check()` scope filtering)
-   non-functional (#2, #3, #5)
-3. Leaving correctness holes like swallowed `CancellationException` (#15) and partial views
-   with matching `depHash` (#13)
-
-Once the critical and logic/correctness fixes from Phase 0 are merged, propose **Phase 1**
-(MCP server bootstrap) to enable the remaining features.
+The next proposal should target one of Phases 3–6, which remain future work.
