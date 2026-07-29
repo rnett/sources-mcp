@@ -1,5 +1,7 @@
 package dev.rnett.sources.mcp
 
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -61,7 +63,6 @@ class SourcesViewServiceTest {
             dependencyAnalyzer = analyzer,
             downloader = downloader,
             env = env,
-            normalizationService = NoOpNormalizationService,
         )
     }
 
@@ -121,7 +122,7 @@ class SourcesViewServiceTest {
         val casKey = "hash-${pkgName}"
         val casDir = env.casDir.resolve(casKey).also { it.createDirectories() }
         casDir.resolve("File.kt").writeText(pkgName)
-        every { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
+        coEvery { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
         return pkg to casKey
     }
 
@@ -177,7 +178,7 @@ class SourcesViewServiceTest {
         val view2 = service.sync(tempDir, mode = SyncMode.REFRESH_ANALYSIS)
 
         verify(exactly = 2) { analyzer.analyzeDependencies(tempDir, force = any()) }
-        verify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
+        coVerify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
         assertTrue(view2.manifest.depHash != view1.manifest.depHash, "fresh sync should produce different depHash when dependency files change")
         assertEquals(view2.manifest.depHash, hashAfter, "New view's depHash should match current file state")
     }
@@ -191,7 +192,7 @@ class SourcesViewServiceTest {
         // REDOWNLOAD_SOURCES reuses cached analysis (second call with force=false hits cache)
         // but forces re-download of all sources.
         verify(exactly = 2) { analyzer.analyzeDependencies(tempDir, force = any()) }
-        verify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
+        coVerify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
     }
 
     @Test
@@ -201,7 +202,7 @@ class SourcesViewServiceTest {
         service.sync(tempDir, mode = SyncMode.FULL_REFRESH)
 
         verify(exactly = 2) { analyzer.analyzeDependencies(tempDir, force = any()) }
-        verify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
+        coVerify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
     }
 
     @Test
@@ -265,7 +266,7 @@ class SourcesViewServiceTest {
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-scope"
         val casDir = env.casDir.resolve("scope-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("scope")
-        every { downloader.downloadSources(any()) } returns casDir
+        coEvery { downloader.downloadSources(any()) } returns casDir
 
         val view = service.sync(tempDir, scopes = setOf("compile"))
 
@@ -287,7 +288,7 @@ class SourcesViewServiceTest {
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-all"
         val casDir = env.casDir.resolve("all-scopes-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("all")
-        every { downloader.downloadSources(any()) } returns casDir
+        coEvery { downloader.downloadSources(any()) } returns casDir
 
         val view = service.sync(tempDir, scopes = emptySet())
 
@@ -307,7 +308,7 @@ class SourcesViewServiceTest {
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-unknown"
         val casDir = env.casDir.resolve("unknown-scope-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("unknown")
-        every { downloader.downloadSources(any()) } returns casDir
+        coEvery { downloader.downloadSources(any()) } returns casDir
 
         val view = service.sync(tempDir, scopes = setOf("nonexistent"))
 
@@ -351,8 +352,8 @@ class SourcesViewServiceTest {
 
         val casDir = env.casDir.resolve("skip-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("ok")
-        every { downloader.downloadSources(okPkg) } returns casDir
-        every { downloader.downloadSources(failPkg) } throws RuntimeException("CAS entry missing")
+        coEvery { downloader.downloadSources(okPkg) } returns casDir
+        coEvery { downloader.downloadSources(failPkg) } throws RuntimeException("CAS entry missing")
 
         val view = service.sync(tempDir)
 
@@ -371,7 +372,7 @@ class SourcesViewServiceTest {
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-unsafe"
         val casDir = env.casDir.resolve("unsafe-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("unsafe")
-        every { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
+        coEvery { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
 
         val exception = assertFailsWith<IllegalArgumentException> {
             service.sync(tempDir)
@@ -390,7 +391,8 @@ class SourcesViewServiceTest {
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-traversal"
         val casDir = env.casDir.resolve("traversal-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("traversal")
-        every { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
+        coEvery { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
+
 
         val exception = assertFailsWith<IllegalArgumentException> {
             service.sync(tempDir)
@@ -409,7 +411,7 @@ class SourcesViewServiceTest {
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-separator"
         val casDir = env.casDir.resolve("separator-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("separator")
-        every { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
+        coEvery { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
 
         val exception = assertFailsWith<IllegalArgumentException> {
             service.sync(tempDir)
@@ -508,7 +510,7 @@ class SourcesViewServiceTest {
         service.sync(tempDir, mode = SyncMode.FULL_REFRESH)
 
         verify(exactly = 1) { analyzer.analyzeDependencies(tempDir, force = true) }
-        verify(exactly = 1) { downloader.downloadSources(any(), forceRedownload = true) }
+        coVerify(exactly = 1) { downloader.downloadSources(any(), forceRedownload = true) }
     }
 
     @Test
@@ -558,7 +560,7 @@ class SourcesViewServiceTest {
         assertTrue(staleness.viewExists)
         // Verify only the initial sync called analyzeDependencies, not check()
         verify(exactly = 1) { analyzer.analyzeDependencies(any()) }
-        verify(exactly = 1) { downloader.downloadSources(any()) }
+        coVerify(exactly = 1) { downloader.downloadSources(any()) }
     }
 
     // --- Manifest deserialization safety tests ---

@@ -1,5 +1,13 @@
 package dev.rnett.sources.mcp
 
+import dev.rnett.sources.mcp.normalization.EcosystemDetectionStep
+import dev.rnett.sources.mcp.normalization.ExtractionFlatteningStep
+import dev.rnett.sources.mcp.normalization.GlobalPruningStep
+import dev.rnett.sources.mcp.normalization.MonorepoIsolationStep
+import dev.rnett.sources.mcp.normalization.PipelineNormalizationService
+import dev.rnett.sources.mcp.normalization.StructuralReorganizationStep
+import dev.rnett.sources.mcp.normalization.TargetedPruningStep
+import dev.rnett.sources.mcp.normalization.VcsBlacklistStep
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.server.ServerSession
@@ -25,7 +33,16 @@ open class SourcesMcpServer(
     private val logger = LoggerFactory.getLogger(SourcesMcpServer::class.java)
     private val cacheService = DependencyCacheService(env)
     private val analyzer = DependencyAnalyzer(cacheService)
-    private val downloader = DependencySourcesDownloader(env)
+    private val normalizationPipeline = PipelineNormalizationService(
+        ExtractionFlatteningStep(),
+        MonorepoIsolationStep(),
+        GlobalPruningStep(),
+        EcosystemDetectionStep(),
+        VcsBlacklistStep(),
+        TargetedPruningStep(),
+        StructuralReorganizationStep(),
+    )
+    private val downloader = DependencySourcesDownloader(env, normalizationPipeline)
     private val viewService = SourcesViewService(analyzer, downloader, env)
     private val syncCheckTools = SyncCheckTools(viewService)
     private val initMutex = Mutex()

@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Path
 
 class SyncCheckTools(
-    private val viewService: SourcesViewService = SourcesViewService()
+    private val viewService: SourcesViewService,
 ) {
     private val logger = LoggerFactory.getLogger(SyncCheckTools::class.java)
 

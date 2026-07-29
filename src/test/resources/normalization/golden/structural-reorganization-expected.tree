@@ -1,0 +1,11 @@
+D|com
+D|com/example
+D|src
+D|src/test
+D|src/test/kotlin
+D|src/test/kotlin/com
+D|src/test/kotlin/com/example
+F|README.md|readme
+F|com/example/JavaApi.java|java
+F|com/example/KotlinApi.kt|kotlin
+F|src/test/kotlin/com/example/ApiTest.kt|test

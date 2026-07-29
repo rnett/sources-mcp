@@ -1,0 +1,7 @@
+F|docs/guide.md|guide
+F|examples/sample.kt|sample
+F|fixtures/data.json|data
+F|scripts/release.sh|release
+F|assets/logo.txt|logo
+F|Cargo.lock|lock
+F|src/main.kt|source

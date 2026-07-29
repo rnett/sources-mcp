@@ -51,12 +51,13 @@ exists, but the server bootstrap wiring to actually start and serve them isn't c
 
 ---
 
-## Phase 2: Normalization Pipeline
+## Phase 2a: Normalization Pipeline
 
-The `NormalizationService` exists as a no-op placeholder. The full 9-step normalization pipeline
-from `NORMALIZATION.md` needs implementation.
+The `NormalizationService` exists as a no-op placeholder. The 8-step normalization pipeline
+(steps 1-7, 9) from `NORMALIZATION.md` needs implementation. Step 8 (KMP cross-artifact
+deduplication) is deferred to Phase 2b.
 
-### Scope (from NORMALIZATION.md)
+### Scope (from NORMALIZATION.md, excluding deferred step 8)
 
 1. **Global exclusion rules** — Strip `.git/`, `.idea/`, CI/CD files, compiled bytecode, minified
    JS, sourcemaps, media, `node_modules/`, coverage reports.
@@ -67,24 +68,48 @@ from `NORMALIZATION.md` needs implementation.
 3. **Original source preference** — Keep `.ts` over transpiled `.js`; keep `src/` over `dist/`.
 
 4. **Ecosystem-specific rules**:
-   - **NPM**: Strip `package/` top-level dir; exclude `dist/` when `src/` present; monorepo isolation.
-   - **Python**: Strip `<pkg>-<ver>/` prefix for sdists; filter `*.egg-info`, `dist-info/`.
-   - **JVM (Maven/Gradle)**: Hoist `src/main/java`, `src/main/kotlin` to root on VCS repos; KMP
-     platform suffixing (`Actuals.jvm.kt`) and content-based dedup between common and target artifacts.
+   - **NPM**: Strip `package/` top-level dir; exclude `dist/`/`lib/` when `src/` or `tsconfig.json` present; monorepo isolation.
+   - **Python**: Strip `<pkg>-<ver>/` prefix for sdists; filter `*.egg-info`, `*.dist-info/`.
+   - **JVM (Maven/Gradle)**: Hoist `src/main/java`, `src/main/kotlin` to root on VCS repos.
    - **Cargo**: Strip `.crate` top-level dir; exclude `target/`.
    - **Go**: Strip module zip top-level dir.
 
-5. **KMP cross-artifact deduplication** — Content-hash matching between `common` and platform
-   artifacts to remove duplicates from the view.
-
 ### Key Decisions
 
-- Replace `NoOpNormalizationService` with a real pipeline
-- Should normalization run per-dependency during download, or per-view during symlink creation?
-- Determine whether normalization output is cached in CAS or computed on-the-fly per view
-- Define test strategy: golden-file comparisons for each ecosystem type
+- Pure per-dependency normalization during CAS download (not per-view)
+- Normalized output cached in CAS under `norm-v1-<rawCasKey>` key format
+- Composable `NormalizationStep` interface with `PipelineNormalizationService` runner
+- Mandatory normalization — no optional bypass
+- Per-step golden-file testing per ecosystem type
 
 **Prerequisites**: Phase 0, Phase 1
+
+**OpenSpec proposal**: `normalization-pipeline` (created and validated)
+
+---
+
+## Phase 2b: KMP Cross-Artifact Deduplication
+
+Deferred from Phase 2a. Step 8 of the NORMALIZATION.md pipeline: content-hash matching
+between `common` and platform artifacts to remove duplicates from the view.
+Also covers KMP platform suffixing (`Actuals.jvm.kt`).
+
+### Scope
+
+1. **Cross-artifact deduplication** — After all dependencies for a view are available, identify
+   KMP common artifacts and their corresponding platform (jvm, js, native) artifacts.
+   Compare content hashes and deduplicate files present in both common and platform artifacts.
+
+2. **Platform suffixing** — Rename platform-specific files from common+platform collisions
+   using suffix patterns like `Actuals.jvm.kt`.
+
+### Key Challenges
+
+- Requires cross-dependency knowledge (not per-dependency like Phase 2a)
+- Must integrate with the view-assembly phase (post-symlink creation)
+- Caching strategy: keyed on `(commonNormalized, targetNormalized)` pair
+
+**Prerequisites**: Phase 2a
 
 ---
 

@@ -1,5 +1,7 @@
 package dev.rnett.sources.mcp
 
+import dev.rnett.sources.mcp.normalization.ExtractionFlatteningStep
+import dev.rnett.sources.mcp.normalization.PipelineNormalizationService
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -23,7 +25,10 @@ class SourcesViewServiceIntegrationTest {
         val cacheService = DependencyCacheService(testEnv)
         val service = SourcesViewService(
             dependencyAnalyzer = DependencyAnalyzer(cacheService),
-            downloader = DependencySourcesDownloader(testEnv),
+            downloader = DependencySourcesDownloader(
+                env = testEnv,
+                normalizationPipeline = PipelineNormalizationService(ExtractionFlatteningStep()),
+            ),
             env = testEnv
         )
 
@@ -54,7 +59,10 @@ class SourcesViewServiceIntegrationTest {
         val cacheService = DependencyCacheService(testEnv)
         val service = SourcesViewService(
             dependencyAnalyzer = DependencyAnalyzer(cacheService),
-            downloader = DependencySourcesDownloader(testEnv),
+            downloader = DependencySourcesDownloader(
+                env = testEnv,
+                normalizationPipeline = PipelineNormalizationService(ExtractionFlatteningStep()),
+            ),
             env = testEnv
         )
 

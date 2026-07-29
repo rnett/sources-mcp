@@ -1,7 +1,6 @@
 package dev.rnett.sources.mcp
 
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -39,49 +38,78 @@ object FileLockManager {
 
         while (true) {
             try {
-                Files.createDirectories(lockFile.parent)
-
-                // Use StandardOpenOption.CREATE and StandardOpenOption.WRITE to ensure the file exists and is writable.
-                FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-                    val lock = try {
-                        channel.tryLock()
-                    } catch (e: OverlappingFileLockException) {
-                        // Locked by another thread in the same JVM
-                        null
-                    } catch (e: IOException) {
-                        // Handle transient Windows "access is denied" which can happen if another process 
-                        // just closed the handle or is in a middle of an operation.
-                        if (e.message?.contains("access is denied", ignoreCase = true) == true) {
-                            null
-                        } else {
-                            throw e
-                        }
-                    }
-
-                    if (lock != null) {
-                        return try {
-                            block()
-                        } finally {
-                            lock.release()
-                        }
-                    }
-                }
+                tryWithLock(lockFile, block)?.let { return it.value }
             } catch (e: IOException) {
-                // If it's a permanent failure (e.g. invalid path), we might want to throw.
-                // But generally, we retry until timeout for any transient issues.
-                if (System.currentTimeMillis() - start > timeoutMillis) {
-                    throw e
-                }
+                if (System.currentTimeMillis() - start > timeoutMillis) throw e
             }
 
             if (System.currentTimeMillis() - start > timeoutMillis) {
                 throw IOException("Timeout acquiring lock on $lockFile after $timeout")
             }
 
-            // Using runBlocking for delay to support non-coroutine callers.
-            runBlocking {
-                delay(pollDelay)
+            Thread.sleep(pollDelay.inWholeMilliseconds)
+        }
+    }
+
+    suspend fun <T> withLockSuspend(
+        lockFile: Path,
+        timeout: Duration = 60.seconds,
+        pollDelay: Duration = 500.milliseconds,
+        block: suspend () -> T,
+    ): T {
+        val start = System.currentTimeMillis()
+        val timeoutMillis = timeout.inWholeMilliseconds
+
+        while (true) {
+            try {
+                tryWithLockSuspend(lockFile, block)?.let { return it.value }
+            } catch (e: IOException) {
+                if (System.currentTimeMillis() - start > timeoutMillis) throw e
+            }
+
+            if (System.currentTimeMillis() - start > timeoutMillis) {
+                throw IOException("Timeout acquiring lock on $lockFile after $timeout")
+            }
+
+            delay(pollDelay)
+        }
+    }
+
+    private fun <T> tryWithLock(lockFile: Path, block: () -> T): LockResult<T>? {
+        Files.createDirectories(lockFile.parent)
+        FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            val lock = tryAcquire(channel) ?: return null
+            return try {
+                LockResult(block())
+            } finally {
+                lock.release()
             }
         }
     }
+
+    private suspend fun <T> tryWithLockSuspend(lockFile: Path, block: suspend () -> T): LockResult<T>? {
+        Files.createDirectories(lockFile.parent)
+        FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            val lock = tryAcquire(channel) ?: return null
+            return try {
+                LockResult(block())
+            } finally {
+                lock.release()
+            }
+        }
+    }
+
+    private fun tryAcquire(channel: FileChannel) = try {
+        channel.tryLock()
+    } catch (_: OverlappingFileLockException) {
+        null
+    } catch (exception: IOException) {
+        if (exception.message?.contains("access is denied", ignoreCase = true) == true) {
+            null
+        } else {
+            throw exception
+        }
+    }
+
+    private data class LockResult<T>(val value: T)
 }

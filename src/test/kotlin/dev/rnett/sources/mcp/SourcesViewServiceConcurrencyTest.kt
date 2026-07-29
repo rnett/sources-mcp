@@ -73,7 +73,7 @@ class SourcesViewServiceConcurrencyTest {
             every { computeDepHash(any<Path>(), any()) } returns "hash-concurrent"
         }
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {
-            every { downloadSources(any(), any()) } returns tempDir.resolve("cas").also { it.createDirectories(); it.resolve("File.kt").writeText("") }
+            coEvery { downloadSources(any(), any()) } returns tempDir.resolve("cas").also { it.createDirectories(); it.resolve("File.kt").writeText("") }
         }
 
         val env = SourcesMcpEnvironment(tempDir)
@@ -81,7 +81,6 @@ class SourcesViewServiceConcurrencyTest {
             dependencyAnalyzer = mockAnalyzer,
             downloader = mockDownloader,
             env = env,
-            normalizationService = NoOpNormalizationService,
         )
 
         val projectDir = tempDir.resolve("project").also { it.createDirectories() }
@@ -117,7 +116,7 @@ class SourcesViewServiceConcurrencyTest {
             every { computeDepHash(any<Path>(), any()) } returns "hash-diff-key"
         }
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {
-            every { downloadSources(any(), any()) } returns tempDir.resolve("cas").also { it.createDirectories(); it.resolve("File.kt").writeText("") }
+            coEvery { downloadSources(any(), any()) } returns tempDir.resolve("cas").also { it.createDirectories(); it.resolve("File.kt").writeText("") }
         }
 
         val env = SourcesMcpEnvironment(tempDir)
@@ -125,7 +124,6 @@ class SourcesViewServiceConcurrencyTest {
             dependencyAnalyzer = mockAnalyzer,
             downloader = mockDownloader,
             env = env,
-            normalizationService = NoOpNormalizationService,
         )
 
         val projectDir1 = tempDir.resolve("project1").also { it.createDirectories() }
@@ -181,7 +179,6 @@ class SourcesViewServiceConcurrencyTest {
             dependencyAnalyzer = mockAnalyzer,
             downloader = mockDownloader,
             env = env,
-            normalizationService = NoOpNormalizationService,
         )
 
         val projectDir = tempDir.resolve("parallel-project").also { it.createDirectories() }

@@ -30,10 +30,9 @@ import kotlin.io.path.writeText
 
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
 class SourcesViewService(
-    private val dependencyAnalyzer: DependencyAnalyzer = DependencyAnalyzer(),
-    private val downloader: DependencySourcesDownloader = DependencySourcesDownloader(),
+    private val dependencyAnalyzer: DependencyAnalyzer,
+    private val downloader: DependencySourcesDownloader,
     private val env: SourcesMcpEnvironment = SourcesMcpEnvironment.fromEnv(),
-    private val normalizationService: NormalizationService = NoOpNormalizationService,
 ) {
     private val logger = LoggerFactory.getLogger(SourcesViewService::class.java)
     private val json = Json { prettyPrint = true }
@@ -116,8 +115,6 @@ class SourcesViewService(
                         redownload = mode == SyncMode.REDOWNLOAD_SOURCES || mode == SyncMode.FULL_REFRESH
                     )
 
-                    val normalizedSourcesDir = normalizationService.normalize(sourcesDir)
-
                     val manifest = ViewManifest(
                         sessionId = sessionId,
                         timestamp = Instant.now().toString(),
@@ -133,7 +130,7 @@ class SourcesViewService(
                     val sessionView = SessionView(
                         sessionId = sessionId,
                         baseDir = baseDir,
-                        sourcesDir = normalizedSourcesDir,
+                        sourcesDir = sourcesDir,
                         manifest = manifest
                     )
 
