@@ -14,8 +14,11 @@ import org.ossreviewtoolkit.model.Identifier
 import org.ossreviewtoolkit.model.Package
 import org.ossreviewtoolkit.model.Scope
 import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -33,9 +36,14 @@ class SourcesViewService(
     private val dependencyAnalyzer: DependencyAnalyzer,
     private val downloader: DependencySourcesDownloader,
     private val env: SourcesMcpEnvironment = SourcesMcpEnvironment.fromEnv(),
+    dedupCacheMaxEntries: Int = 100,
+    private val contentDedupCalculator: ContentDedupCalculator = ContentDedupCalculator(
+        BoundedLruCache(dedupCacheMaxEntries),
+    ),
 ) {
     private val logger = LoggerFactory.getLogger(SourcesViewService::class.java)
     private val json = Json { prettyPrint = true }
+    private val kmpPairResolver = KmpPairResolver()
 
     companion object {
         private const val MAX_CACHE_SIZE = 100
@@ -95,6 +103,9 @@ class SourcesViewService(
                 )
 
                 val filteredPackages = filterPackagesByScopes(analyzeResult.result, scopes)
+                val potentiallyKmp = KmpPlatformSuffixes.hasAnyPlatformSuffix(
+                    filteredPackages.map { it.id.name },
+                )
 
                 val sessionId = UUID.randomUUID().toString()
                 val baseDir = env.viewsDir.resolve(sessionId)
@@ -111,8 +122,10 @@ class SourcesViewService(
                     validateDependencyIdentifiers(filteredPackages, sourcesDir)
 
                     val (dependencies, failedIds) = downloadAndLinkDependencies(
-                        filteredPackages, sourcesDir,
-                        redownload = mode == SyncMode.REDOWNLOAD_SOURCES || mode == SyncMode.FULL_REFRESH
+                        packages = filteredPackages,
+                        sourcesDir = sourcesDir,
+                        redownload = mode == SyncMode.REDOWNLOAD_SOURCES || mode == SyncMode.FULL_REFRESH,
+                        deduplicate = potentiallyKmp,
                     )
 
                     val manifest = ViewManifest(
@@ -195,18 +208,17 @@ class SourcesViewService(
         }
     }
 
+    private data class DownloadedArtifact(
+        val dependency: ViewDependency,
+        val casPath: Path,
+    )
+
     private suspend fun downloadAndLinkDependencies(
         packages: List<Package>,
         sourcesDir: Path,
-        redownload: Boolean
+        redownload: Boolean,
+        deduplicate: Boolean,
     ): Pair<List<ViewDependency>, List<String>> = coroutineScope {
-        /**
-         * Bounded-concurrency strategy: Invariant #20.
-         * `parallelism` defaults to [Runtime.getRuntime].availableProcessors().
-         * chunked(N) partitions packages into groups of at most N; each group is processed sequentially
-         * while its items run in parallel via async/awaitAll. This guarantees no more than N coroutines
-         * execute concurrently at any point.
-         */
         val results = packages.chunked(parallelism.coerceAtLeast(1)).flatMap { chunk ->
             chunk.map { pkg ->
                 async {
@@ -214,28 +226,15 @@ class SourcesViewService(
                         val casPath = withContext(Dispatchers.IO) {
                             downloader.downloadSources(pkg, forceRedownload = redownload)
                         }
-                        val casKey = casPath.fileName.toString()
-
-                        val ecosystem = pkg.id.type
-                        val namespace = pkg.id.namespace
-                        val name = pkg.id.name
-                        val version = pkg.id.version
-
-                        val linkDir = sourcesDir.resolve("$ecosystem/$namespace/$name/$version").normalize()
-                        linkDir.parent.createDirectories()
-
-                        if (!linkDir.exists()) {
-                            createLink(linkDir, casPath)
-                        }
-
-                        ViewDependency(
+                        val dependency = ViewDependency(
                             id = pkg.id.toCoordinates(),
-                            casKey = casKey,
-                            ecosystem = ecosystem,
-                            namespace = namespace,
-                            name = name,
-                            version = version
-                        ) to null
+                            casKey = casPath.fileName.toString(),
+                            ecosystem = pkg.id.type,
+                            namespace = pkg.id.namespace,
+                            name = pkg.id.name,
+                            version = pkg.id.version,
+                        )
+                        DownloadedArtifact(dependency, casPath) to null
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -245,9 +244,133 @@ class SourcesViewService(
                 }
             }.awaitAll()
         }
-        val successes = results.mapNotNull { it.first }
+
+        val downloaded = results.mapNotNull { it.first }
         val failures = results.mapNotNull { it.second }
-        successes to failures
+        val plans = if (deduplicate) {
+            createArtifactLinkPlans(downloaded)
+        } else {
+            downloaded.map { ArtifactLinkPlan.FullDirectory(it.dependency, it.casPath) }
+        }
+
+        val dependencies = plans.chunked(parallelism.coerceAtLeast(1)).flatMap { chunk ->
+            chunk.map { plan ->
+                async {
+                    materializeArtifact(plan, sourcesDir)
+                    manifestDependency(plan)
+                }
+            }.awaitAll()
+        }
+        dependencies to failures
+    }
+
+    private suspend fun createArtifactLinkPlans(
+        artifacts: List<DownloadedArtifact>,
+    ): List<ArtifactLinkPlan> {
+        val byId = artifacts.associateBy { it.dependency.id }
+        val dedupByPlatformId = mutableMapOf<String, DedupResult>()
+
+        for (pair in kmpPairResolver.resolve(artifacts.map { it.dependency })) {
+            val common = byId[pair.common.id] ?: continue
+            val platform = byId[pair.platform.id] ?: continue
+            val result = try {
+                contentDedupCalculator.calculate(
+                    common = common.dependency,
+                    platform = platform.dependency,
+                    platformLabel = pair.platformLabel,
+                    commonCasDir = common.casPath,
+                    platformCasDir = platform.casPath,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(
+                    "Dedup calculation failed for pair ${common.dependency.id} / ${platform.dependency.id}",
+                )
+                DedupResult.EMPTY
+            }
+            if (result != DedupResult.EMPTY) {
+                val existing = dedupByPlatformId[platform.dependency.id] ?: DedupResult.EMPTY
+                dedupByPlatformId[platform.dependency.id] = DedupResult(
+                    exclusions = existing.exclusions + result.exclusions,
+                    suffixRenames = existing.suffixRenames + result.suffixRenames,
+                )
+            }
+        }
+
+        return artifacts.map { artifact ->
+            val result = dedupByPlatformId[artifact.dependency.id]
+            if (result == null || result == DedupResult.EMPTY) {
+                ArtifactLinkPlan.FullDirectory(artifact.dependency, artifact.casPath)
+            } else {
+                ArtifactLinkPlan.ConstructedDirectory(
+                    dependency = artifact.dependency,
+                    casPath = artifact.casPath,
+                    exclusions = result.exclusions.mapTo(linkedSetOf()) { it.relativePath },
+                    suffixRenames = result.suffixRenames.associate { it.originalPath to it.suffixedName },
+                )
+            }
+        }
+    }
+
+    private suspend fun materializeArtifact(plan: ArtifactLinkPlan, sourcesDir: Path) {
+        val dependency = plan.dependency
+        val linkDir = sourcesDir.resolve(
+            "${dependency.ecosystem}/${dependency.namespace}/${dependency.name}/${dependency.version}",
+        ).normalize()
+        withContext(Dispatchers.IO) {
+            linkDir.parent.createDirectories()
+        }
+
+        when (plan) {
+            is ArtifactLinkPlan.FullDirectory -> {
+                if (!linkDir.exists()) createLink(linkDir, plan.casPath)
+            }
+            is ArtifactLinkPlan.ConstructedDirectory -> materializeConstructedDirectory(plan, linkDir)
+        }
+    }
+
+    private suspend fun materializeConstructedDirectory(
+        plan: ArtifactLinkPlan.ConstructedDirectory,
+        linkDir: Path,
+    ) = withContext(Dispatchers.IO) {
+        linkDir.createDirectories()
+        Files.walk(plan.casPath).use { paths ->
+            paths.filter { Files.isRegularFile(it) }.forEach { sourceFile ->
+                val relativePath = plan.casPath.relativize(sourceFile)
+                val relativeName = relativePath.toString().replace('\\', '/')
+                if (relativeName in plan.exclusions) return@forEach
+
+                val exposedPath = plan.suffixRenames[relativeName]?.let(Path::of) ?: relativePath
+                val linkFile = linkDir.resolve(exposedPath)
+                linkFile.parent.createDirectories()
+                createPerFileLink(linkFile, sourceFile)
+            }
+        }
+    }
+
+    private fun createPerFileLink(linkFile: Path, sourceFile: Path) {
+        if (!isWindows) {
+            Files.createSymbolicLink(linkFile, sourceFile)
+            return
+        }
+
+        try {
+            Files.createSymbolicLink(linkFile, sourceFile)
+        } catch (_: IOException) {
+            logger.warn("Per-file symlink unavailable for $linkFile, falling back to copy")
+            Files.copy(sourceFile, linkFile, COPY_ATTRIBUTES, REPLACE_EXISTING)
+        }
+    }
+
+    private fun manifestDependency(plan: ArtifactLinkPlan): ViewDependency = when (plan) {
+        is ArtifactLinkPlan.FullDirectory -> plan.dependency
+        is ArtifactLinkPlan.ConstructedDirectory -> plan.dependency.copy(
+            dedup = ArtifactDedupMetadata(
+                excludedFiles = plan.exclusions,
+                renamedFiles = plan.suffixRenames,
+            ),
+        )
     }
 
     /**

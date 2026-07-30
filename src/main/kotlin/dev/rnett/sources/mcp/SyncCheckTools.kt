@@ -37,12 +37,14 @@ class SyncCheckTools(
                 "Runs ORT dependency analysis on the project at 'projectRoot', downloads all dependency " +
                 "source jars/tarballs to a content-addressed cache, and creates a view directory " +
                 "containing symlinks (junctions on Windows) to every dependency's source tree. " +
-                "Returns the 'viewPath' — an absolute directory path to explore with your own tools " +
-                "(e.g. rg, fd, tilth) to read and search dependency sources. " +
-                "Pass 'fresh=true' to force ORT re-analysis (reuses cached downloads). " +
-                "Pass 'redownload=true' to force re-download of all sources. " +
-                "Use 'scopes' to filter by ORT scope name (OR logic). " +
-                "This call IS the freshness sync point.",
+                "Known Kotlin Multiplatform common/target pairs are deduplicated by file content in the view; " +
+                "different target files that collide with common filenames receive a platform suffix before " +
+                "the final extension. Pair failures link both artifacts unchanged, while cancellation propagates. " +
+                "Dedup results use a process-memory, service-scoped LRU cache capped at 100 entries; CAS data is immutable. " +
+                "Non-KMP package lists bypass dedup filesystem work. Returns the 'viewPath' as an absolute directory " +
+                "to explore with tools such as rg, fd, or tilth. Pass 'fresh=true' to force ORT re-analysis " +
+                "while reusing cached downloads, or 'redownload=true' to force source downloads. " +
+                "Use 'scopes' to filter by ORT scope name with OR logic. This call is the freshness sync point.",
             inputSchema = ToolSchema(
                 properties = buildJsonObject {
                     putJsonObject("projectRoot") {

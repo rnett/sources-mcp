@@ -28,6 +28,11 @@ data class ViewManifest(
 )
 
 @Serializable
+data class ArtifactDedupMetadata(
+    val excludedFiles: Set<String> = emptySet(),
+    val renamedFiles: Map<String, String> = emptyMap(),
+)
+@Serializable
 data class ViewDependency(
     val id: String,
     val casKey: String,
@@ -35,6 +40,7 @@ data class ViewDependency(
     val namespace: String,
     val name: String,
     val version: String,
+    val dedup: ArtifactDedupMetadata? = null,
 )
 
 data class SessionView(

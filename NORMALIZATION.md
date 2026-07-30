@@ -93,12 +93,12 @@ Python packages are distributed as Source Distributions (sdists) or Wheels.
           remain.
     * **KMP Artifact Deduplication (Common vs Target Artifacts)**: When both a common artifact (e.g., `kotlinx-coroutines-core`) and a platform-specific artifact (e.g., `kotlinx-coroutines-core-jvm`) are resolved as dependencies:
         * **Common Artifact**: Contains the full source including `commonMain` and all shared source sets. Keep all sources as-is.
-        * **Target Artifact**: Contains ONLY the platform-specific sources (e.g., `jvmMain`). The session view MUST link the target artifact to a "target" source directory containing ONLY the JVM-specific sources that are NOT already
-          present in the common artifact.
-        * **Content-Based Deduplication**: Compare file contents (not just names) between common and target artifacts. If a file in the target artifact is byte-for-byte identical to a file in the common artifact, it MUST be excluded from
-          the target view.
-        * **Result**: No source file SHALL appear twice in the search results or session view. The common artifact provides the base implementation, while the target artifact provides only the platform-specific `actual` implementations or
-          extensions.
+        * **Target Artifact**: Contains only target-specific files after files whose bytes match any common source have been excluded from the session view. The immutable normalized CAS entries are never changed.
+        * **Collisions**: If retained target content has the same filename as common content, insert the platform label before the final extension (`Actuals.kt` -> `Actuals.jvm.kt`). Preserve multi-dot names and hyphenated labels, and append the label to extensionless names (`README` -> `README.ios-arm64`).
+        * **Fail-Open**: If one pair cannot be compared, link both artifacts unchanged and log only their package coordinates. `CancellationException` is not converted into fail-open success.
+        * **Cache Scope**: Dedup results are held only in the owning `SourcesViewService` process memory and can be reused across session views. The access-ordered cache is capped at 100 entries, is not persisted, and naturally misses when a normalized CAS key changes.
+        * **Non-Goals**: Deduplication does not mutate or merge CAS entries, infer arbitrary pairs without a known KMP suffix, or compare non-KMP projects. A metadata-only suffix gate bypasses pair resolution and filesystem walks for non-KMP package lists.
+        * **Result**: No identical source file appears in both the common and target session-view trees. The common artifact provides the base implementation, while each target artifact contributes only target-specific sources.
     * **KMP Metadata Configuration Filtering**: Gradle configurations ending with `DependenciesMetadata` (e.g., `commonMainDependenciesMetadata`, `jvmMainDependenciesMetadata`) SHALL NOT be used for resolving the primary dependency graph
       for sources. These configurations contain redundant metadata entries that would cause duplicate processing.
     * **Filtering**: Exclude `build/`, `out/`.
