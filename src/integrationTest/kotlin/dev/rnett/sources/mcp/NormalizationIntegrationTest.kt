@@ -65,7 +65,7 @@ class NormalizationIntegrationTest {
         projectDir.createDirectories()
         writeNpmProject(projectDir, "test-npm", "lodash" to "4.17.21")
 
-        val result = analyzer.analyzeDependencies(projectDir.root)
+        val result = analyzer.analyzeDependencies(projectDir)
         assertNotNull(result)
         assertTrue(result.result.packages.isNotEmpty(), "Should find NPM packages")
 
@@ -100,7 +100,7 @@ class NormalizationIntegrationTest {
         projectDir.createDirectories()
         writeMavenProject(projectDir, "org.apache.commons", "commons-lang3", "3.12.0")
 
-        val result = analyzer.analyzeDependencies(projectDir.root)
+        val result = analyzer.analyzeDependencies(projectDir)
         assertNotNull(result)
         assertTrue(result.result.packages.isNotEmpty(), "Should find Maven packages")
 
@@ -139,7 +139,7 @@ class NormalizationIntegrationTest {
         projectDir.createDirectories()
         writeGradleProject(projectDir, "test-gradle", "org.slf4j:slf4j-api:1.7.32")
 
-        val result = analyzer.analyzeDependencies(projectDir.root)
+        val result = analyzer.analyzeDependencies(projectDir)
         assertNotNull(result)
         assertTrue(result.result.packages.isNotEmpty(), "Should find Gradle packages")
 
@@ -174,7 +174,7 @@ class NormalizationIntegrationTest {
         projectDir.createDirectories()
         writeCargoProject(projectDir, "test-cargo", "serde" to "1.0.152")
 
-        val result = analyzer.analyzeDependencies(projectDir.root)
+        val result = analyzer.analyzeDependencies(projectDir)
         assertNotNull(result)
         assertTrue(result.result.packages.isNotEmpty(), "Should find Cargo packages")
 
@@ -216,7 +216,7 @@ class NormalizationIntegrationTest {
 
         // Go analysis fails because 'go' binary is not available
         val exception = assertFailsWith<RuntimeException> {
-            analyzer.analyzeDependencies(projectDir.root)
+            analyzer.analyzeDependencies(projectDir)
         }
         assertTrue(exception.message!!.lowercase().contains("go") ||
                 exception.message!!.lowercase().contains("process") ||
@@ -238,7 +238,7 @@ class NormalizationIntegrationTest {
 
         // Python analysis fails because python-inspector is not available
         val exception = assertFailsWith<RuntimeException> {
-            analyzer.analyzeDependencies(projectDir.root)
+            analyzer.analyzeDependencies(projectDir)
         }
         assertTrue(exception.message!!.lowercase().contains("python") ||
                 exception.message!!.lowercase().contains("pip") ||
