@@ -254,13 +254,17 @@ class SourcesViewServiceTest {
 
     @Test
     fun testSyncWithSpecificScopes() = runTest {
-        val compilePkg = makePkg(makePkgId("compile-lib"))
-        val testPkg = makePkg(makePkgId("test-lib"))
+        val exactPkg = makePkg(makePkgId("exact-implementation-lib"))
+        val qualifiedPkg = makePkg(makePkgId("qualified-implementation-lib"))
+        val testPkg = makePkg(makePkgId("test-implementation-lib"))
+        val apiPkg = makePkg(makePkgId("api-lib"))
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val result = makeAnalyzerResult(
-            compilePkg to setOf("compile"),
-            testPkg to setOf("test"),
+            exactPkg to setOf("implementation"),
+            qualifiedPkg to setOf(":app:implementation"),
+            testPkg to setOf(":app:testImplementation"),
+            apiPkg to setOf(":app:api"),
         )
         every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-scope"
@@ -268,10 +272,12 @@ class SourcesViewServiceTest {
         casDir.resolve("File.kt").writeText("scope")
         coEvery { downloader.downloadSources(any()) } returns casDir
 
-        val view = service.sync(tempDir, scopes = setOf("compile"))
+        val view = service.sync(tempDir, scopes = setOf("implementation"))
 
-        assertEquals(1, view.manifest.dependencies.size)
-        assertEquals(compilePkg.id.toCoordinates(), view.manifest.dependencies[0].id)
+        assertEquals(
+            setOf(exactPkg.id.toCoordinates(), qualifiedPkg.id.toCoordinates()),
+            view.manifest.dependencies.map { it.id }.toSet(),
+        )
     }
 
     @Test

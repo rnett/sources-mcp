@@ -3,17 +3,15 @@
 ## Purpose
 
 The purpose of this capability is to provide a production-ready MCP server bootstrap that exposes dependency synchronization tools over the MCP protocol and manages server resources safely throughout its lifecycle.
-
 ## Requirements
-
 ### Requirement: Server registers and serves tools over stdio
 
-The MCP server SHALL register `sync_dependencies` and `check_dependencies` as MCP tools and serve them over the configured stdio transport, making them discoverable and callable through the MCP protocol.
+The MCP server SHALL register `sync_dependencies`, `check_dependencies`, and `read_dependency_sources` as MCP tools and serve them over the configured stdio transport, making them discoverable and callable through the MCP protocol.
 
 #### Scenario: Tools are listed via protocol
 
 - **WHEN** an MCP client connects and calls `listTools()`
-- **THEN** the response includes both `sync_dependencies` and `check_dependencies` tool definitions
+- **THEN** the response includes `sync_dependencies`, `check_dependencies`, and `read_dependency_sources` tool definitions, with `read_dependency_sources` serializing `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`, and `openWorldHint=true`
 
 #### Scenario: check_dependencies is callable via protocol
 
@@ -24,6 +22,11 @@ The MCP server SHALL register `sync_dependencies` and `check_dependencies` as MC
 
 - **WHEN** an MCP client calls `callTool("sync_dependencies", {"projectRoot": "<valid-path>", "scopes": ["main"]})`
 - **THEN** the response is a non-error `CallToolResult` with Markdown content containing the session ID, dependency count, and view path
+
+#### Scenario: read_dependency_sources is callable via protocol
+
+- **WHEN** an MCP client calls `callTool("read_dependency_sources", {"projectRoot": "<valid-path>"})`
+- **THEN** the response is a non-error `CallToolResult` with Markdown content containing `viewPath`, `sourcesRoot`, `sessionId`, `createdAt`, `depHash`, `dependencyCount`, `scopes`, and guidance that search/index is unavailable
 
 #### Scenario: Missing projectRoot returns error
 
@@ -121,3 +124,4 @@ A `@Volatile stopped` lifecycle flag SHALL gate initialization: `stop()` SHALL s
 
 - **WHEN** `stop()` is invoked while `connect()` holds the initialization `Mutex` (during construction or `createSession()`)
 - **THEN** `stop()` blocks on the same `Mutex` until `connect()` completes (construction + session creation), then closes the published server and stops the cleanup scheduler, so no live server or running cleanup survives the shutdown request
+

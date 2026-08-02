@@ -63,10 +63,22 @@ class SourcesMcpServerProtocolIntegrationTest {
         try {
             fixture.connect()
 
-            val toolNames = fixture.client.listTools().tools.map { it.name }.toSet()
+            val tools = fixture.client.listTools().tools
+            val toolNames = tools.map { it.name }.toSet()
 
             assertTrue("sync_dependencies" in toolNames)
             assertTrue("check_dependencies" in toolNames)
+            assertTrue("read_dependency_sources" in toolNames)
+            val readTool = tools.single { it.name == "read_dependency_sources" }
+            val annotations = assertNotNull(readTool.annotations)
+            assertEquals(false, annotations.readOnlyHint)
+            assertEquals(true, annotations.destructiveHint)
+            assertEquals(false, annotations.idempotentHint)
+            assertEquals(true, annotations.openWorldHint)
+            val description = assertNotNull(readTool.description)
+            listOf("cache miss", "ORT analysis", "downloads sources to CAS", "session-view directories", "updates caches", "FULL_REFRESH", "re-analysis", "re-download", "new view generation").forEach {
+                assertContains(description, it)
+            }
         } finally {
             fixture.close()
         }
@@ -124,6 +136,36 @@ class SourcesMcpServerProtocolIntegrationTest {
             assertTrue(viewPath.isAbsolute, "the rendered viewPath should be absolute")
             assertTrue(viewPath.exists(), "sync_dependencies should create the rendered viewPath")
             assertEquals(expectedViewPath, viewPath.toAbsolutePath().normalize())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun readDependencySourcesReturnsRenderedMarkdownAndCreatesView() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val result = fixture.client.callTool(
+                name = "read_dependency_sources",
+                arguments = mapOf("projectRoot" to projectDir.toString()),
+            )
+            val markdown = result.markdown()
+            val fields = markdown.renderedFields()
+
+            assertFalse(result.isError == true)
+            assertContains(markdown, "## Dependency Sources Ready")
+            assertContains(markdown, "Search/index is unavailable")
+            assertEquals("1", fields["dependencyCount"])
+            assertEquals("(all)", fields["scopes"])
+            assertNotNull(fields["createdAt"])
+            assertNotNull(fields["depHash"])
+            val sessionId = assertNotNull(fields["sessionId"])
+            assertNotNull(runCatching { UUID.fromString(sessionId) }.getOrNull(), "sessionId should be a UUID")
+            val sourcesRoot = assertNotNull(fields["sourcesRoot"]).let(Path::of)
+            assertEquals(sourcesRoot, assertNotNull(fields["viewPath"]).let(Path::of))
+            assertTrue(sourcesRoot.exists(), "read_dependency_sources should create the rendered sourcesRoot")
         } finally {
             fixture.close()
         }

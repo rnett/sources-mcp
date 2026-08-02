@@ -45,6 +45,7 @@ open class SourcesMcpServer(
     private val downloader = DependencySourcesDownloader(env, normalizationPipeline)
     private val viewService = SourcesViewService(analyzer, downloader, env)
     private val syncCheckTools = SyncCheckTools(viewService)
+    private val readSourcesTools = ReadSourcesTools(viewService)
     private val initMutex = Mutex()
 
     @Volatile
@@ -70,6 +71,7 @@ open class SourcesMcpServer(
 
         val currentServer = server ?: buildServer().also { newServer ->
             syncCheckTools.registerAll(newServer)
+            readSourcesTools.registerAll(newServer)
             cleanupService.start()
             server = newServer
         }

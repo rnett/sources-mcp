@@ -1,0 +1,172 @@
+package dev.rnett.sources.mcp
+
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
+import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.slf4j.LoggerFactory
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
+
+internal const val READ_SOURCES_TOOL_DESCRIPTION =
+    "Materialize or reuse dependency sources and return the session view root for direct inspection. " +
+        "Despite the read-oriented name, this is not a pure read: on a cache miss CACHED runs ORT analysis, " +
+        "downloads sources to CAS, creates session-view directories, and updates caches. FULL_REFRESH forces " +
+        "re-analysis, re-download, and a new view generation. The name is retained for source-consumption " +
+        "discoverability, but callers must not assume it is side-effect free. projectRoot must be a nonblank " +
+        "absolute local path of at most 4096 characters; UNC paths are unsupported. Omitted or empty scopes " +
+        "include all dependencies; otherwise a dependency scope is included iff depScope == userScope || " +
+        "depScope.endsWith(\":${'$'}userScope\"). forceRefresh=false maps to CACHED and forceRefresh=true maps to " +
+        "FULL_REFRESH. Returns viewPath, sourcesRoot, sessionId, createdAt, depHash, dependencyCount, scopes, " +
+        "and up to 200 ordinal-sorted dependency coordinates. Search/index is unavailable; use filesystem " +
+        "search tools on sourcesRoot."
+
+internal val READ_SOURCES_TOOL_ANNOTATIONS = ToolAnnotations(
+    title = null,
+    readOnlyHint = false,
+    destructiveHint = true,
+    idempotentHint = false,
+    openWorldHint = true,
+)
+
+class ReadSourcesTools(
+    private val viewService: SourcesViewService,
+) {
+    private val logger = LoggerFactory.getLogger(ReadSourcesTools::class.java)
+
+    fun registerAll(server: Server) {
+        server.addTool(
+            name = "read_dependency_sources",
+            description = READ_SOURCES_TOOL_DESCRIPTION,
+            inputSchema = ToolSchema(
+                properties = buildJsonObject {
+                    putJsonObject("projectRoot") {
+                        put("type", "string")
+                        put("minLength", 1)
+                        put("maxLength", 4096)
+                        put("description", "Absolute local path to the project root; UNC paths are not supported")
+                    }
+                    putJsonObject("scopes") {
+                        put("type", "array")
+                        put("description", "ORT scope names. Omit or pass an empty array for all dependencies.")
+                        putJsonObject("items") {
+                            put("type", "string")
+                        }
+                    }
+                    putJsonObject("forceRefresh") {
+                        put("type", "boolean")
+                        put("description", "Force re-analysis, re-download, and a new view generation. Default: false")
+                        put("default", false)
+                    }
+                },
+                required = listOf("projectRoot"),
+            ),
+            toolAnnotations = READ_SOURCES_TOOL_ANNOTATIONS,
+        ) { request ->
+            execute(request.arguments)
+        }
+    }
+
+    internal suspend fun execute(args: JsonObject?): CallToolResult {
+        val projectRootText = args?.get("projectRoot")?.jsonPrimitive?.content.orEmpty()
+        val projectRoot = try {
+            validateProjectRoot(projectRootText)
+        } catch (e: ProjectRootValidationException) {
+            return errorResult(e.message.orEmpty())
+        }
+
+        val scopes = args?.get("scopes")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
+        val mode = if (args?.get("forceRefresh")?.jsonPrimitive?.booleanOrNull == true) {
+            SyncMode.FULL_REFRESH
+        } else {
+            SyncMode.CACHED
+        }
+
+        return try {
+            val sessionView = viewService.sync(
+                projectRoot = projectRoot,
+                scopes = scopes,
+                mode = mode,
+            )
+            CallToolResult(content = listOf(TextContent(render(sessionView))))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.error("read_dependency_sources failed for $projectRoot", e)
+            errorResult("Unable to prepare dependency sources. Check server logs for details and retry.")
+        }
+    }
+
+    private fun validateProjectRoot(content: String): Path {
+        if (content.length > 4096) {
+            throw ProjectRootValidationException("projectRoot exceeds 4096 characters")
+        }
+
+        val path = try {
+            Path.of(content)
+        } catch (_: InvalidPathException) {
+            throw ProjectRootValidationException("projectRoot must be an absolute path")
+        }
+        val isUnc = content.startsWith("\\\\") || content.startsWith("//") ||
+            path.root?.toString()?.let { it.startsWith("\\\\") || it.startsWith("//") } == true
+
+        if (!path.isAbsolute && !isUnc) {
+            throw ProjectRootValidationException("projectRoot must be an absolute path")
+        }
+        if (isUnc) {
+            throw ProjectRootValidationException("projectRoot must be a local path (UNC paths are not supported)")
+        }
+        return path.normalize()
+    }
+
+    private fun render(sessionView: SessionView): String {
+        val manifest = sessionView.manifest
+        val coordinates = manifest.dependencies.map { it.id }.sorted().take(MAX_RENDERED_DEPENDENCIES)
+        return buildString {
+            appendLine("## Dependency Sources Ready")
+            appendLine()
+            appendLine("viewPath: ${sessionView.sourcesDir.toAbsolutePath().normalize()}")
+            appendLine("sourcesRoot: ${sessionView.sourcesDir.toAbsolutePath().normalize()}")
+            appendLine("sessionId: ${manifest.sessionId}")
+            appendLine("createdAt: ${manifest.timestamp}")
+            appendLine("depHash: ${manifest.depHash}")
+            appendLine("dependencyCount: ${manifest.dependencies.size}")
+            appendLine("scopes: ${manifest.scopes.ifEmpty { setOf("(all)") }.sorted().joinToString(", ")}")
+            appendLine()
+            appendLine("Search/index is unavailable; use filesystem search tools on sourcesRoot.")
+            appendLine()
+            if (coordinates.isEmpty()) {
+                appendLine("No dependency sources available.")
+            } else {
+                appendLine("dependencies:")
+                coordinates.forEach { appendLine("- $it") }
+                if (manifest.dependencies.size > MAX_RENDERED_DEPENDENCIES) {
+                    appendLine(
+                        "… (+${manifest.dependencies.size - MAX_RENDERED_DEPENDENCIES} more; " +
+                            "use search tools to locate specific sources)",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun errorResult(message: String) = CallToolResult(
+        content = listOf(TextContent(message)),
+        isError = true,
+    )
+
+    private class ProjectRootValidationException(message: String) : IllegalArgumentException(message)
+
+    private companion object {
+        const val MAX_RENDERED_DEPENDENCIES = 200
+    }
+}

@@ -1,64 +1,44 @@
-# Two-Tool Workflow: Dependency View Lifecycle
+# Dependency Source Tool Workflow
 
-Dependency source views are managed through two MCP tools that a calling agent uses in sequence.
+Dependency source views are managed through three MCP tools. Use `read_dependency_sources` when the goal is to consume source files directly; use the explicit check/sync pair when a caller needs separate freshness control.
 
-## The Workflow
+## Direct Read Workflow
+
+`read_dependency_sources(projectRoot, scopes?, forceRefresh?)` materializes or reuses a session view and returns its source root. Despite its read-oriented name, it is not a pure read. With `forceRefresh=false` (the default), `CACHED` reuses a valid view when possible, but a cache miss runs ORT analysis, downloads sources to CAS, creates session-view directories, and updates caches. With `forceRefresh=true`, `FULL_REFRESH` forces re-analysis, re-download, and a new view generation.
+
+`projectRoot` must be a nonblank absolute local path no longer than 4096 characters; UNC paths are unsupported. Omitted or empty `scopes` include every dependency. For non-empty scopes, inclusion is exactly `depScope == userScope || depScope.endsWith(":$userScope")`, so `implementation` and `:app:implementation` match `implementation`, while `:app:testImplementation` and `:app:api` do not.
+
+The result contains `viewPath`, `sourcesRoot`, `sessionId`, `createdAt`, `depHash`, `dependencyCount`, and `scopes`. Both path fields identify `SessionView.sourcesDir`, not the session `baseDir`. Up to 200 dependency coordinates are listed in ordinal lexicographic order; larger results append `… (+N more; use search tools to locate specific sources)`. A view with no dependencies succeeds with `No dependency sources available.`. Search/index is unavailable in the server, so inspect `sourcesRoot` with filesystem tools that follow links.
+
+The implementation-facing workflow is also documented in `src/main/skills/read-dependency-sources/SKILL.md`.
+
+## Explicit Freshness Workflow
 
 ```
 check_dependencies(projectRoot)
-    │
-    ├── fresh: true ──> use existing viewPath with rg/fd/tilth
-    │
-    └── fresh: false or viewExists: false
-            │
-            └── sync_dependencies(projectRoot, scopes?, fresh?, redownload?)
-                    │
-                    └── returns viewPath ──> use with rg/fd/tilth
+    |
+    |-- fresh: true --> use the existing view
+    |
+    `-- fresh: false or viewExists: false
+            |
+            `-- sync_dependencies(projectRoot, scopes?, fresh?, redownload?)
+                    |
+                    `-- returns viewPath --> inspect with filesystem tools
 ```
 
-## Step-by-Step
+### `check_dependencies(projectRoot)`
 
-### 1. `check_dependencies(projectRoot)` — Assess staleness
+This lightweight read-only check hashes dependency declaration files without downloads or ORT analysis. It returns `viewExists`, `fresh`, `age`, `depHash`, `currentDepHash`, and `dependencyCount`.
 
-A lightweight, read-only check. It hashes the project's dependency declaration files (no download, no ORT analysis) and compares the hash against what was stored during the last `sync_dependencies`.
+### `sync_dependencies(projectRoot, scopes?, fresh?, redownload?)`
 
-**Returns:**
-- `viewExists: true` / `false` — whether a view directory was previously created.
-- `fresh: true` / `false` — whether the stored dependency hash matches the current one. `true` means the dependency list hasn't changed and the existing view is still valid.
-- `age` — how long ago the view was created (useful for "max-age" freshness policies).
-- `depHash` — stored hash; `currentDepHash` — freshly computed hash; `dependencyCount` — for diagnostics.
+This explicit freshness sync point analyzes the project, downloads source artifacts, and creates the session view. `fresh=true` forces ORT re-analysis while reusing cached downloads; `redownload=true` forces source downloads. It returns the source `viewPath` and manifest metadata.
 
-### 2. `sync_dependencies(projectRoot, scopes?, fresh?, redownload?)` — Create or refresh
+## Inspect the Source View
 
-Called when `check_dependencies` reports stale or missing. This is the **freshness sync point** — after it returns, the view reflects the current project state.
-
-**Parameters:**
-- `projectRoot` (required) — absolute path to the project.
-- `scopes` (optional) — filter dependencies by ORT scope name (OR logic). Omit for all.
-- `fresh` (default `false`) — force ORT re-analysis for an up-to-date dependency list (reuses cached downloads).
-- `redownload` (default `false`) — force re-download of all source jars/tarballs.
-
-**Returns:**
-- `viewPath` — absolute directory path with symlinks/junctions to every dependency's source tree.
-- `sessionId`, `depHash`, `dependencyCount`, `scopes` — manifest metadata.
-
-### 3. Use `viewPath` with your own tools
-
-Once you have the `viewPath`, explore it with any file-search tool (e.g., `rg --follow`, `fd --follow`, `tilth_read`). Note: directories are symlink/junction trees, so tooling must follow them (`--follow` / `-L`).
-
-**Important:** The tool call to `sync_dependencies` IS the sync point. If dependencies change between your `check` and `sync`, re-run from step 1.
-
-## Example Agentic Pattern
+The returned directories contain symlinks or Windows junctions. Filesystem tools must follow them, for example:
 
 ```
-# Lightweight check
-check_dependencies(projectRoot="/home/user/my-project")
-# → fresh: false, dependencyCount: 12
-
-# Rebuild the view
-sync_dependencies(projectRoot="/home/user/my-project", fresh=true)
-# → viewPath: /home/user/.sources/views/abc123/sources
-
-# Explore with shell tools
-rg --follow "MyClass" /home/user/.sources/views/abc123/sources
+rg --follow "MyClass" <sourcesRoot>
+fd --follow "*.kt" <sourcesRoot>
 ```
