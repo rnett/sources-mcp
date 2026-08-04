@@ -17,6 +17,7 @@ data class SourcesMcpEnvironment(val workingDir: Path) {
     val casDir: Path = cacheDir.resolve("cas")
     val locksDir: Path = cacheDir.resolve("locks")
     val viewsDir: Path = cacheDir.resolve("views")
+    val casGcBarrierLockFile: Path = locksDir.resolve("cas-gc-barrier.lock")
     // Intentional: constructor creates directories via createDirectories() for bootstrapping simplicity.
     init {
         analyzerCacheDir.createDirectories()

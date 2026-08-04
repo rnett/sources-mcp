@@ -225,6 +225,71 @@ class ViewCleanupServiceTest {
         assertTrue(viewDir.exists(), "View with no manifest should not crash cleanup")
     }
 
+    @Test
+    fun testGarbageCollectionRunsAfterViewCleanup() {
+        val env = SourcesMcpEnvironment(tempDir)
+        val expiredView = createExpiredView(env.viewsDir, "gc-order-view")
+        val collected = CountDownLatch(1)
+        val collector = object : CasGarbageCollector(env, enabled = false) {
+            override suspend fun collectGarbage(): CasGcResult {
+                assertFalse(expiredView.exists(), "view cleanup must finish before CAS collection starts")
+                collected.countDown()
+                return emptyGcResult()
+            }
+        }
+        val service = ViewCleanupService(
+            env = env,
+            maxAge = Duration.ofSeconds(1),
+            cleanupInterval = Duration.ofHours(1),
+            casGc = collector,
+        )
+
+        service.start()
+        try {
+            assertTrue(collected.await(2, TimeUnit.SECONDS), "initial GC cycle should run")
+        } finally {
+            service.stop()
+        }
+    }
+
+    @Test
+    fun testGarbageCollectionFailureDoesNotBreakCleanupLoop() {
+        val env = SourcesMcpEnvironment(tempDir)
+        val secondCollection = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val collector = object : CasGarbageCollector(env, enabled = false) {
+            override suspend fun collectGarbage(): CasGcResult {
+                if (calls.incrementAndGet() == 1) throw IOException("simulated GC failure")
+                secondCollection.countDown()
+                return emptyGcResult()
+            }
+        }
+        val service = ViewCleanupService(
+            env = env,
+            cleanupInterval = Duration.ofMillis(25),
+            casGc = collector,
+        )
+
+        service.start()
+        try {
+            assertTrue(secondCollection.await(2, TimeUnit.SECONDS), "GC should retry on the next cleanup cycle")
+            assertTrue(calls.get() >= 2)
+        } finally {
+            service.stop()
+        }
+    }
+
+    private fun emptyGcResult() = CasGcResult(
+        scannedViews = 0,
+        referencedKeys = 0,
+        candidates = 0,
+        deletedEntries = 0,
+        deletedTempDirs = 0,
+        failedDeletions = 0,
+        skippedEntries = 0,
+        status = CasGcStatus.RAN,
+    )
+
     private fun createExpiredView(viewsDir: Path, name: String): Path {
         val viewDir = viewsDir.resolve(name)
         viewDir.createDirectories()

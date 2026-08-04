@@ -25,6 +25,7 @@ import org.ossreviewtoolkit.model.PackageLinkage
 import org.ossreviewtoolkit.model.RemoteArtifact
 import org.ossreviewtoolkit.model.RootDependencyIndex
 import org.ossreviewtoolkit.model.VcsInfo
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -39,7 +40,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
-
+import kotlin.test.assertSame
+import kotlin.time.Duration.Companion.milliseconds
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
 class SourcesViewServiceTest {
 
@@ -727,5 +729,63 @@ class SourcesViewServiceTest {
         val staleness = service.check(tempDir)
 
         assertFalse(staleness.viewExists)
+    }
+
+    @Test
+    fun testManifestStoresCasDirRelativeKeysForNestedAndFlatEntries() = runTest {
+        val (pkg, _) = setupSyncScenario("relative-cas-key")
+        val nested = env.casDir.resolve("nested/entry").also { it.createDirectories() }
+        nested.resolve("File.kt").writeText("nested")
+        coEvery { downloader.downloadSources(pkg, forceRedownload = any()) } returns nested
+
+        val view = service.sync(tempDir)
+        assertEquals("nested/entry", view.manifest.dependencies.single().casKey)
+
+        val flatProject = tempDir.resolve("flat-project").also { it.createDirectories() }
+        val flatPkg = makePkg(makePkgId("flat-key"))
+        val managedFiles = mockk<Analyzer.ManagedFileInfo>()
+        every { managedFiles.managedFiles } returns emptyMap()
+        every { analyzer.analyzeDependencies(flatProject, force = any()) } returns
+            AnalyzeResult(makeAnalyzerResult(flatPkg to setOf("compile")), managedFiles)
+        every { analyzer.computeDepHash(flatProject, any()) } returns "flat-hash"
+        val flat = env.casDir.resolve("flat-entry").also { it.createDirectories() }
+        flat.resolve("File.kt").writeText("flat")
+        coEvery { downloader.downloadSources(flatPkg, forceRedownload = any()) } returns flat
+
+        val flatView = service.sync(flatProject)
+        assertEquals("flat-entry", flatView.manifest.dependencies.single().casKey)
+    }
+
+    @Test
+    fun testBarrierAcquisitionFailureIsSanitized() = runTest {
+        setupSyncScenario("barrier-failure")
+        env.casGcBarrierLockFile.createDirectories()
+        val service = SourcesViewService(
+            dependencyAnalyzer = analyzer,
+            downloader = downloader,
+            env = env,
+            casGcBarrierTimeout = 0.milliseconds,
+        )
+
+        val failure = assertFailsWith<IOException> { service.sync(tempDir) }
+        assertEquals(
+            "Server is busy preparing dependency sources for another operation; retry shortly.",
+            failure.message,
+        )
+        assertNull(failure.cause)
+        assertFalse(failure.message.orEmpty().contains(tempDir.toString()))
+    }
+
+    @Test
+    fun testPerKeyAcquisitionFailurePassesThroughBarrierUnchangedAndReleasesIt() = runTest {
+        val (pkg, _) = setupSyncScenario("nested-lock-failure")
+        val nestedFailure = LockAcquisitionException(IOException("raw key acquisition failed"))
+        coEvery { downloader.downloadSources(pkg, forceRedownload = any()) } throws nestedFailure
+
+        val propagated = assertFailsWith<LockAcquisitionException> { service.sync(tempDir) }
+        assertSame(nestedFailure, propagated)
+        val barrier = FileLockManager.tryAcquireOrNull(env.casGcBarrierLockFile)
+        assertTrue(barrier != null, "barrier must be released after a CAS-phase failure")
+        barrier.release()
     }
 }

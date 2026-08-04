@@ -1,5 +1,6 @@
 package dev.rnett.sources.mcp.normalization
 
+import dev.rnett.sources.mcp.FileUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,7 +11,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.isDirectory
 
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
@@ -40,7 +40,7 @@ class PipelineNormalizationService(
             copyDirectory(workDir, backupDir)
         } catch (exception: Exception) {
             try {
-                backupDir.deleteRecursively()
+                FileUtils.deleteRecursively(backupDir)
             } catch (cleanupException: Exception) {
                 exception.addSuppressed(cleanupException)
             }
@@ -66,7 +66,7 @@ class PipelineNormalizationService(
         } finally {
             if (backupDir.isDirectory()) {
                 try {
-                    backupDir.deleteRecursively()
+                    FileUtils.deleteRecursively(backupDir)
                 } catch (exception: Exception) {
                     logger.warn(
                         "Unable to remove normalization backup for {}",
@@ -129,7 +129,7 @@ class PipelineNormalizationService(
 
     private fun restoreDirectory(backupDir: Path, workDir: Path) {
         if (Files.isDirectory(workDir, LinkOption.NOFOLLOW_LINKS)) {
-            workDir.deleteRecursively()
+            FileUtils.deleteRecursively(workDir)
         } else {
             Files.deleteIfExists(workDir)
         }

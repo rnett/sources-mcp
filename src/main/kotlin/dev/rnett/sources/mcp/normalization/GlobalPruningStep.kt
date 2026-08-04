@@ -1,13 +1,11 @@
 package dev.rnett.sources.mcp.normalization
 
+import dev.rnett.sources.mcp.FileUtils
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
-import kotlin.io.path.deleteRecursively
 
-@OptIn(ExperimentalPathApi::class)
 class GlobalPruningStep : NormalizationStep {
     override val name: String = "Global Pruning"
 
@@ -26,7 +24,7 @@ class GlobalPruningStep : NormalizationStep {
         pathsToDelete.forEach { path ->
             if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
                 logger.debug("Pruning '{}' for {}", path.fileName, context.packageId.toCoordinates())
-                path.deleteRecursively()
+                FileUtils.deleteRecursively(path)
             }
         }
 

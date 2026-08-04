@@ -1,13 +1,11 @@
 package dev.rnett.sources.mcp.normalization
 
+import dev.rnett.sources.mcp.FileUtils
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
-import kotlin.io.path.deleteRecursively
 
-@OptIn(ExperimentalPathApi::class)
 class MonorepoIsolationStep : NormalizationStep {
     override val name: String = "Monorepo Isolation"
 
@@ -42,7 +40,7 @@ class MonorepoIsolationStep : NormalizationStep {
         var isolated = false
         try {
             copyDirectoryContents(isolatedRoot, stagingRoot)
-            workDir.deleteRecursively()
+            FileUtils.deleteRecursively(workDir)
             Files.createDirectories(workDir)
             moveDirectoryContents(stagingRoot, workDir)
             isolated = true
@@ -52,7 +50,7 @@ class MonorepoIsolationStep : NormalizationStep {
                 moveDirectoryContents(stagingRoot, workDir)
             }
             if (Files.exists(stagingRoot, LinkOption.NOFOLLOW_LINKS)) {
-                stagingRoot.deleteRecursively()
+                FileUtils.deleteRecursively(stagingRoot)
             }
         }
         return context

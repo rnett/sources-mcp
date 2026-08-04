@@ -150,8 +150,8 @@ or that provides query-based access to sources.
 1. **Cache boundedness** — All `ConcurrentHashMap` caches keyed by user-provided inputs (project
    roots, scopes) need bounded max size or TTL-based eviction. Currently unbounded (Invariant #30).
 
-2. **Background CAS cleanup** — Remove unreferenced CAS entries that are no longer linked by any
-   view directory (beyond current time-based view pruning).
+2. **Background CAS cleanup** — COMPLETE — Periodically removes aged, unreferenced CAS entries and
+   orphaned temp directories under a cross-process barrier shared with view synchronization.
 
 3. **Error message sanitization** — Ensure no absolute filesystem paths leak into MCP-facing
    exception messages (Invariant #24 / Finding #22). Use dependency identifiers or session-relative

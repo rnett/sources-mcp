@@ -20,8 +20,10 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Service to download, normalize, and extract dependency sources into content-addressable storage.
@@ -31,11 +33,23 @@ class DependencySourcesDownloader(
     private val env: SourcesMcpEnvironment = SourcesMcpEnvironment.fromEnv(),
     private val normalizationPipeline: PipelineNormalizationService,
     private val downloader: Downloader = Downloader(DownloaderConfiguration()),
+    private val lockTimeout: Duration = 60.seconds,
+    private val lockPollDelay: Duration = 500.milliseconds,
 ) {
     private val logger = LoggerFactory.getLogger(DependencySourcesDownloader::class.java)
 
     companion object {
         const val PIPELINE_VERSION = "v1"
+        private const val UUID_PATTERN =
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+        private val legacyTempPattern = Regex("^_tmp_${UUID_PATTERN}_.+$")
+        private val unifiedTempPattern = Regex("^.+_tmp_${UUID_PATTERN}[0-9A-Za-z]*$")
+        private val unsafeKeyCharacters = Regex("[^a-zA-Z0-9]")
+
+        fun isTempDirName(name: String): Boolean =
+            legacyTempPattern.matches(name) || unifiedTempPattern.matches(name)
+
+        private fun sanitizeKeyComponent(value: String): String = value.replace(unsafeKeyCharacters, "_")
     }
 
     fun getNormalizedCasKey(rawCasKey: String): String = "norm-$PIPELINE_VERSION-$rawCasKey"
@@ -48,12 +62,12 @@ class DependencySourcesDownloader(
         val normalizedTarget = env.casDir.resolve(getNormalizedCasKey(casKey))
         val normalizedLockFile = env.locksDir.resolve("${getNormalizedCasKey(casKey)}.lock")
 
-        FileLockManager.withLockSuspend(normalizedLockFile) {
+        FileLockManager.withLockSuspend(normalizedLockFile, timeout = lockTimeout, pollDelay = lockPollDelay) {
             if (!forceRedownload && normalizedTarget.exists()) {
                 return@withLockSuspend normalizedTarget
             }
             if (forceRedownload && normalizedTarget.exists()) {
-                normalizedTarget.deleteRecursively()
+                FileUtils.deleteRecursively(normalizedTarget)
             }
 
             val rawTarget = env.casDir.resolve(casKey)
@@ -81,10 +95,10 @@ class DependencySourcesDownloader(
         forceRedownload: Boolean,
     ): Path {
         val lockFile = env.locksDir.resolve("$casKey.lock")
-        return FileLockManager.withLockSuspend(lockFile) {
+        return FileLockManager.withLockSuspend(lockFile, timeout = lockTimeout, pollDelay = lockPollDelay) {
             if (rawTarget.exists()) {
                 if (forceRedownload) {
-                    rawTarget.deleteRecursively()
+                    FileUtils.deleteRecursively(rawTarget)
                 } else {
                     return@withLockSuspend rawTarget
                 }
@@ -100,11 +114,11 @@ class DependencySourcesDownloader(
             FileUtils.atomicMoveIfAbsent(tempDir, targetDir)
             return targetDir
         } catch (exception: CancellationException) {
-            if (tempDir.exists()) tempDir.deleteRecursively()
+            if (tempDir.exists()) FileUtils.deleteRecursively(tempDir)
             throw exception
         } catch (exception: Exception) {
             logger.error("Failed to download sources for ${pkg.id.toCoordinates()}", exception)
-            if (tempDir.exists()) tempDir.deleteRecursively()
+            if (tempDir.exists()) FileUtils.deleteRecursively(tempDir)
             throw exception
         }
     }
@@ -118,7 +132,7 @@ class DependencySourcesDownloader(
     ): Path {
         val normalizedTarget = env.casDir.resolve(getNormalizedCasKey(casKey))
 
-        val tempDir = createTempDirectory(env.casDir, "_tmp_${UUID.randomUUID()}_")
+        val tempDir = createTempDirectory(env.casDir, "${getNormalizedCasKey(casKey)}_tmp_${UUID.randomUUID()}")
         try {
             copyDirectoryContents(rawEntryPath, tempDir)
             normalizationPipeline.normalize(
@@ -131,10 +145,10 @@ class DependencySourcesDownloader(
             FileUtils.atomicMoveIfAbsent(tempDir, normalizedTarget)
             return normalizedTarget
         } catch (exception: CancellationException) {
-            if (tempDir.exists()) tempDir.deleteRecursively()
+            if (tempDir.exists()) FileUtils.deleteRecursively(tempDir)
             throw exception
         } catch (exception: Exception) {
-            if (tempDir.exists()) tempDir.deleteRecursively()
+            if (tempDir.exists()) FileUtils.deleteRecursively(tempDir)
             throw exception
         }
     }
@@ -183,16 +197,20 @@ class DependencySourcesDownloader(
         }
 
         if (hash != null) {
-            return "${hash.algorithm}-${hash.value}"
+            val algorithm = sanitizeKeyComponent(hash.algorithm.toString())
+            val value = sanitizeKeyComponent(hash.value)
+            return "$algorithm-$value"
         }
 
         if (pkg.vcsProcessed.revision.isNotBlank()) {
             val vcs = pkg.vcsProcessed
-            val sanitizedUrl = vcs.url.replace(Regex("[^a-zA-Z0-9]"), "_")
-            val sanitizedPath = vcs.path.replace(Regex("[^a-zA-Z0-9]"), "_")
-            return "vcs-${vcs.type}-$sanitizedUrl-${vcs.revision}-$sanitizedPath"
+            val sanitizedType = sanitizeKeyComponent(vcs.type.toString())
+            val sanitizedUrl = sanitizeKeyComponent(vcs.url)
+            val sanitizedRevision = sanitizeKeyComponent(vcs.revision)
+            val sanitizedPath = sanitizeKeyComponent(vcs.path)
+            return "vcs-$sanitizedType-$sanitizedUrl-$sanitizedRevision-$sanitizedPath"
         }
 
-        return "purl-" + pkg.id.toPurl().replace(Regex("[^a-zA-Z0-9]"), "_")
+        return "purl-" + sanitizeKeyComponent(pkg.id.toPurl())
     }
 }

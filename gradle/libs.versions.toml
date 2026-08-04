@@ -117,6 +117,7 @@ ort-plugins-packagemanagers-swiftpm = { module = "org.ossreviewtoolkit.plugins.p
 ort-plugins-packagemanagers-unmanaged = { module = "org.ossreviewtoolkit.plugins.packagemanagers:unmanaged-package-manager", version.ref = "ort" }
 ort-plugins-packagemanagers-gradle-inspector = { module = "org.ossreviewtoolkit.plugins.packagemanagers:gradle-inspector", version.ref = "ort" }
 ort-plugins-packagemanagers-gradle-model = { module = "org.ossreviewtoolkit.plugins.packagemanagers:gradle-model", version.ref = "ort" }
+ort-plugins-versioncontrolsystems-git = { module = "org.ossreviewtoolkit.plugins.versioncontrolsystems:git-version-control-system", version.ref = "ort" }
 
 # so that renovate updates used versions
 #noinspection UnusedVersionCatalogEntry
@@ -154,4 +155,10 @@ ort-plugins-packagemanagers = [
     "ort-plugins-packagemanagers-unmanaged",
     "ort-plugins-packagemanagers-gradle-inspector",
     "ort-plugins-packagemanagers-gradle-model"
+]
+
+# ORT VCS downloader plugins, required so the ORT Downloader can fetch sources from version control
+# (e.g. NPM packages hosted on GitHub like lodash). Loaded via ServiceLoader from the downloader core.
+ort-plugins-versioncontrolsystems = [
+    "ort-plugins-versioncontrolsystems-git"
 ]

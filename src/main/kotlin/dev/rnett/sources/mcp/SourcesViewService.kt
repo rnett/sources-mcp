@@ -30,6 +30,8 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Duration as KotlinDuration
+import kotlin.time.Duration.Companion.minutes
 
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
 class SourcesViewService(
@@ -40,6 +42,7 @@ class SourcesViewService(
     private val contentDedupCalculator: ContentDedupCalculator = ContentDedupCalculator(
         BoundedLruCache(dedupCacheMaxEntries),
     ),
+    private val casGcBarrierTimeout: KotlinDuration = 10.minutes,
 ) {
     private val logger = LoggerFactory.getLogger(SourcesViewService::class.java)
     private val json = Json { prettyPrint = true }
@@ -51,6 +54,8 @@ class SourcesViewService(
         private const val WINDOWS_MAX_PATH = 260
         private const val JUNCTION_PATH_WARN_THRESHOLD = 200
         private const val MAX_MANIFEST_SIZE = 10L * 1024 * 1024 // 10MB
+        private const val BARRIER_BUSY_MESSAGE =
+            "Server is busy preparing dependency sources for another operation; retry shortly."
         private const val MAX_DEPENDENCIES = 50_000
     }
 
@@ -121,30 +126,46 @@ class SourcesViewService(
                     // Pre-validate all dependency identifiers before processing
                     validateDependencyIdentifiers(filteredPackages, sourcesDir)
 
-                    val (dependencies, failedIds) = downloadAndLinkDependencies(
-                        packages = filteredPackages,
-                        sourcesDir = sourcesDir,
-                        redownload = mode == SyncMode.REDOWNLOAD_SOURCES || mode == SyncMode.FULL_REFRESH,
-                        deduplicate = potentiallyKmp,
-                    )
+                    val barrier = try {
+                        FileLockManager.acquireSuspend(
+                            env.casGcBarrierLockFile,
+                            timeout = casGcBarrierTimeout,
+                        )
+                    } catch (exception: LockAcquisitionException) {
+                        logger.warn("Failed to acquire the CAS garbage-collection barrier", exception)
+                        throw IOException(BARRIER_BUSY_MESSAGE)
+                    }
 
-                    val manifest = ViewManifest(
-                        sessionId = sessionId,
-                        timestamp = Instant.now().toString(),
-                        projectRoot = projectRoot.toAbsolutePath().normalize().toString(),
-                        scopes = scopes,
-                        depHash = depHash,
-                        dependencies = dependencies,
-                        failedDependencies = failedIds
-                    )
+                    val manifest = try {
+                        val (dependencies, failedIds) = downloadAndLinkDependencies(
+                            packages = filteredPackages,
+                            sourcesDir = sourcesDir,
+                            redownload = mode == SyncMode.REDOWNLOAD_SOURCES || mode == SyncMode.FULL_REFRESH,
+                            deduplicate = potentiallyKmp,
+                        )
 
-                    baseDir.resolve("manifest.json").writeText(json.encodeToString(ViewManifest.serializer(), manifest))
+                        ViewManifest(
+                            sessionId = sessionId,
+                            timestamp = Instant.now().toString(),
+                            projectRoot = projectRoot.toAbsolutePath().normalize().toString(),
+                            scopes = scopes,
+                            depHash = depHash,
+                            dependencies = dependencies,
+                            failedDependencies = failedIds,
+                        ).also { completedManifest ->
+                            baseDir.resolve("manifest.json").writeText(
+                                json.encodeToString(ViewManifest.serializer(), completedManifest)
+                            )
+                        }
+                    } finally {
+                        barrier.release()
+                    }
 
                     val sessionView = SessionView(
                         sessionId = sessionId,
                         baseDir = baseDir,
                         sourcesDir = sourcesDir,
-                        manifest = manifest
+                        manifest = manifest,
                     )
 
                     viewCache[cacheKey] = sessionView
@@ -226,9 +247,12 @@ class SourcesViewService(
                         val casPath = withContext(Dispatchers.IO) {
                             downloader.downloadSources(pkg, forceRedownload = redownload)
                         }
+                        val relativeCasKey = env.casDir.toAbsolutePath().normalize()
+                            .relativize(casPath.toAbsolutePath().normalize())
+                            .joinToString("/") { it.toString() }
                         val dependency = ViewDependency(
                             id = pkg.id.toCoordinates(),
-                            casKey = casPath.fileName.toString(),
+                            casKey = relativeCasKey,
                             ecosystem = pkg.id.type,
                             namespace = pkg.id.namespace,
                             name = pkg.id.name,
@@ -236,6 +260,8 @@ class SourcesViewService(
                         )
                         DownloadedArtifact(dependency, casPath) to null
                     } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: LockAcquisitionException) {
                         throw e
                     } catch (e: Exception) {
                         logger.warn("Failed to process dependency ${pkg.id.toCoordinates()}: ${e.message}")

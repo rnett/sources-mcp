@@ -28,7 +28,7 @@ import kotlin.system.exitProcess
 
 open class SourcesMcpServer(
     private val env: SourcesMcpEnvironment = SourcesMcpEnvironment.fromEnv(),
-    private val cleanupService: ViewCleanupService = ViewCleanupService(env),
+    private val cleanupService: ViewCleanupService = ViewCleanupService(env, casGc = CasGarbageCollector(env)),
 ) {
     private val logger = LoggerFactory.getLogger(SourcesMcpServer::class.java)
     private val cacheService = DependencyCacheService(env)

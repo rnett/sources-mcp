@@ -34,6 +34,7 @@ open class ViewCleanupService(
     private val cleanupInterval: Duration = Duration.ofMinutes(
         System.getenv("SOURCES_VIEW_CLEANUP_INTERVAL_MINUTES")?.toLongOrNull() ?: 60L
     ),
+    private val casGc: CasGarbageCollector? = null,
 ) {
     private val logger = LoggerFactory.getLogger(ViewCleanupService::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -45,10 +46,12 @@ open class ViewCleanupService(
     fun start() {
         scope.launch {
             runCleanupSafely()
+            runCasGcSafely()
             while (isActive) {
                 delay(cleanupInterval.toMillis())
                 if (!isActive) break
                 runCleanupSafely()
+                runCasGcSafely()
             }
         }
     }
@@ -59,6 +62,17 @@ open class ViewCleanupService(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             logger.warn("View cleanup scan failed, will retry on next cycle", e)
+        }
+    }
+
+    private suspend fun runCasGcSafely() {
+        val collector = casGc ?: return
+        try {
+            collector.collectGarbage()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn("CAS garbage collection failed, will retry on next cycle", e)
         }
     }
 

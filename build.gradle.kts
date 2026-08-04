@@ -107,6 +107,7 @@ dependencies {
     api(libs.ort.analyzer)
     api(libs.ort.downloader)
     api(libs.bundles.ort.plugins.packagemanagers)
+    api(libs.bundles.ort.plugins.versioncontrolsystems)
 
     testImplementation(libs.mcp.sdk.testing)
 
@@ -115,6 +116,7 @@ dependencies {
     testFixturesApi(libs.ort.analyzer)
     testFixturesApi(libs.ort.downloader)
     testFixturesApi(libs.bundles.ort.plugins.packagemanagers)
+    testFixturesApi(libs.bundles.ort.plugins.versioncontrolsystems)
     testFixturesApi(libs.kotlin.test)
     testFixturesApi(libs.kotlinx.coroutines.test)
     testFixturesApi(libs.junit.jupiter)
