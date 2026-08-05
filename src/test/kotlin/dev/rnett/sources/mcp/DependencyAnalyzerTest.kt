@@ -1,16 +1,22 @@
 package dev.rnett.sources.mcp
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.writeText
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
@@ -32,16 +38,29 @@ class DependencyAnalyzerTest {
 
     @Test
     fun testAnalyzeEmptyDirectory() {
-        assertFailsWith<IllegalArgumentException> {
-            analyzer.analyzeDependencies(tempDir)
-        }
+        assertPathFreePreconditionFailure(
+            projectRoot = tempDir,
+            expectedMessage = "projectRoot contains no supported projects",
+        )
     }
 
     @Test
     fun testAnalyzeNonExistentDirectory() {
-        assertFailsWith<IllegalArgumentException> {
-            analyzer.analyzeDependencies(tempDir.resolve("non-existent"))
-        }
+        assertPathFreePreconditionFailure(
+            projectRoot = tempDir.resolve("non-existent"),
+            expectedMessage = "projectRoot does not exist",
+        )
+    }
+
+    @Test
+    fun testAnalyzeNonDirectory() {
+        val file = tempDir.resolve("project.txt")
+        file.writeText("not a directory")
+
+        assertPathFreePreconditionFailure(
+            projectRoot = file,
+            expectedMessage = "projectRoot is not a directory",
+        )
     }
 
     @Test
@@ -305,6 +324,25 @@ class DependencyAnalyzerTest {
         assertEquals(1, concurrentAnalyzer.managedFilesResolutionCount() - resolutionsBefore)
     }
 
+    private fun assertPathFreePreconditionFailure(projectRoot: Path, expectedMessage: String) {
+        val logger = LoggerFactory.getLogger(DependencyAnalyzer::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            val failure = assertFailsWith<ProjectAnalysisException> {
+                analyzer.analyzeDependencies(projectRoot)
+            }
+
+            assertEquals(expectedMessage, failure.message)
+            assertTrue(failure.message?.contains(projectRoot.toAbsolutePath().normalize().toString()) == false)
+            val warnings = appender.list.filter { it.level == Level.WARN }
+            assertTrue(warnings.isNotEmpty())
+            assertContains(warnings.joinToString("\n") { it.formattedMessage }, projectRoot.toString())
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
     private fun createPomProject(dir: Path, artifactId: String) {
         dir.toFile().mkdirs()
         dir.resolve("pom.xml").writeText(

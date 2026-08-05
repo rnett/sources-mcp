@@ -136,10 +136,6 @@ class ReadSourcesTools(
         }
     }
 
-    private fun errorResult(message: String) = CallToolResult(
-        content = listOf(TextContent(message)),
-        isError = true,
-    )
 
     private companion object {
         const val MAX_RENDERED_DEPENDENCIES = 200

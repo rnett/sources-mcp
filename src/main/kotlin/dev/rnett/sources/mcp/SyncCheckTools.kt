@@ -21,14 +21,59 @@ class SyncCheckTools(
 ) {
     private val logger = LoggerFactory.getLogger(SyncCheckTools::class.java)
 
-    private fun extractProjectRoot(args: JsonObject): Path {
-        val content = args["projectRoot"]?.jsonPrimitive?.content
-            ?: throw IllegalArgumentException("Error: 'projectRoot' is required and must not be blank.")
-        require(content.isNotBlank()) { "Error: 'projectRoot' is required and must not be blank." }
-        require(content.length <= 4096) {
-            "Error: 'projectRoot' path exceeds maximum length of 4096 characters."
+    internal suspend fun executeSync(args: JsonObject?): CallToolResult {
+        if (args == null) {
+            return errorResult("Error: No arguments provided.")
         }
-        return Path.of(content).toAbsolutePath().normalize()
+
+        val projectRootText = args["projectRoot"]?.jsonPrimitive?.content.orEmpty()
+        if (projectRootText.isBlank()) {
+            return errorResult("Error: 'projectRoot' is required and must not be blank.")
+        }
+
+        val projectRoot = try {
+            validateProjectRoot(projectRootText)
+        } catch (e: ProjectRootValidationException) {
+            return errorResult("Error: ${e.message}")
+        }
+
+        val scopes = (args["scopes"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()).toSet()
+        val freshArg = args["fresh"]?.jsonPrimitive?.booleanOrNull
+        val redownloadArg = args["redownload"]?.jsonPrimitive?.booleanOrNull
+        val mode = when {
+            (freshArg ?: false) && (redownloadArg ?: false) -> SyncMode.FULL_REFRESH
+            freshArg ?: false -> SyncMode.REFRESH_ANALYSIS
+            redownloadArg ?: false -> SyncMode.REDOWNLOAD_SOURCES
+            else -> SyncMode.CACHED
+        }
+
+        return try {
+            val sessionView = viewService.sync(
+                projectRoot = projectRoot,
+                scopes = scopes,
+                mode = mode,
+            )
+            val manifest = sessionView.manifest
+            val output = buildString {
+                appendLine("## Dependencies Synced")
+                appendLine()
+                appendLine("viewPath: ${sessionView.sourcesDir.toAbsolutePath().normalize()}")
+                appendLine("sessionId: ${manifest.sessionId}")
+                appendLine("createdAt: ${manifest.timestamp}")
+                appendLine("depHash: ${manifest.depHash}")
+                appendLine("dependencyCount: ${manifest.dependencies.size}")
+                appendLine("scopes: ${manifest.scopes.ifEmpty { listOf("(all)") }.joinToString(", ")}")
+            }
+            CallToolResult(content = listOf(TextContent(text = output)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ProjectAnalysisException) {
+            logger.warn("sync_dependencies rejected project root {}: {}", projectRoot, e.message)
+            errorResult("Error: ${e.message}")
+        } catch (e: Exception) {
+            logger.error("sync_dependencies failed for $projectRoot", e)
+            errorResult("Error: Internal error while syncing dependencies. Check server logs for details.")
+        }
     }
 
     fun registerAll(server: Server) {
@@ -45,12 +90,14 @@ class SyncCheckTools(
                 "Non-KMP package lists bypass dedup filesystem work. Returns the 'viewPath' as an absolute directory " +
                 "to explore with tools such as rg, fd, or tilth. Pass 'fresh=true' to force ORT re-analysis " +
                 "while reusing cached downloads, or 'redownload=true' to force source downloads. " +
-                "Use 'scopes' to filter by ORT scope name with OR logic. This call is the freshness sync point.",
+                "Use 'scopes' to filter by ORT scope name with OR logic. projectRoot must be a nonblank absolute " +
+                "local path of at most 4096 characters; UNC paths are unsupported. Client-visible failures never " +
+                "include absolute project paths. This call is the freshness sync point.",
             inputSchema = ToolSchema(
                 properties = buildJsonObject {
                     putJsonObject("projectRoot") {
                         put("type", "string")
-                        put("description", "Absolute path to the project root directory")
+                        put("description", "Absolute local path to the project root; maximum 4096 characters; UNC paths are not supported")
                     }
                     putJsonObject("scopes") {
                         put("type", "array")
@@ -79,65 +126,7 @@ class SyncCheckTools(
                 idempotentHint = false
             )
         ) { request ->
-            val args = request.arguments
-                ?: return@addTool CallToolResult(
-                    content = listOf(TextContent("Error: No arguments provided.")),
-                    isError = true
-                )
-
-            val projectRoot: Path
-            try {
-                projectRoot = extractProjectRoot(args)
-            } catch (e: IllegalArgumentException) {
-                return@addTool CallToolResult(
-                    content = listOf(TextContent("Error: ${e.message}")),
-                    isError = true
-                )
-            }
-
-            val scopes = (args["scopes"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()).toSet()
-            val freshArg = args["fresh"]?.jsonPrimitive?.booleanOrNull
-            val redownloadArg = args["redownload"]?.jsonPrimitive?.booleanOrNull
-
-            val mode = when {
-                (freshArg ?: false) && (redownloadArg ?: false) -> SyncMode.FULL_REFRESH
-                freshArg ?: false -> SyncMode.REFRESH_ANALYSIS
-                redownloadArg ?: false -> SyncMode.REDOWNLOAD_SOURCES
-                else -> SyncMode.CACHED
-            }
-
-            try {
-                val sessionView = viewService.sync(
-                    projectRoot = projectRoot,
-                    scopes = scopes,
-                    mode = mode
-                )
-
-                val manifest = sessionView.manifest
-                val output = buildString {
-                    appendLine("## Dependencies Synced")
-                    appendLine()
-                    appendLine("viewPath: ${sessionView.sourcesDir.toAbsolutePath().normalize()}")
-                    appendLine("sessionId: ${manifest.sessionId}")
-                    appendLine("createdAt: ${manifest.timestamp}")
-                    appendLine("depHash: ${manifest.depHash}")
-                    appendLine("dependencyCount: ${manifest.dependencies.size}")
-                    appendLine("scopes: ${manifest.scopes.ifEmpty { listOf("(all)") }.joinToString(", ")}")
-                }
-
-                return@addTool CallToolResult(content = listOf(TextContent(text = output)))
-            } catch (e: IllegalArgumentException) {
-                return@addTool CallToolResult(
-                    content = listOf(TextContent("Error: ${e.message}")),
-                    isError = true
-                )
-            } catch (e: Exception) {
-                logger.error("sync_dependencies failed for $projectRoot", e)
-                return@addTool CallToolResult(
-                    content = listOf(TextContent("Error: Internal error while syncing dependencies. Check server logs for details.")),
-                    isError = true
-                )
-            }
+            executeSync(request.arguments)
         }
 
         server.addTool(
@@ -177,27 +166,18 @@ class SyncCheckTools(
             )
         ) { request ->
             val args = request.arguments
-                ?: return@addTool CallToolResult(
-                    content = listOf(TextContent("Error: No arguments provided.")),
-                    isError = true
-                )
+                ?: return@addTool errorResult("Error: No arguments provided.")
 
             val projectRootText = args["projectRoot"]?.jsonPrimitive?.content.orEmpty()
             if (projectRootText.isBlank()) {
-                return@addTool CallToolResult(
-                    content = listOf(TextContent("Error: 'projectRoot' is required and must not be blank.")),
-                    isError = true
-                )
+                return@addTool errorResult("Error: 'projectRoot' is required and must not be blank.")
             }
 
             val projectRoot: Path
             try {
                 projectRoot = validateProjectRoot(projectRootText)
             } catch (e: ProjectRootValidationException) {
-                return@addTool CallToolResult(
-                    content = listOf(TextContent("Error: ${e.message}")),
-                    isError = true
-                )
+                return@addTool errorResult("Error: ${e.message}")
             }
 
             try {
@@ -236,10 +216,7 @@ class SyncCheckTools(
                 throw e
             } catch (e: Exception) {
                 logger.error("check_dependencies failed for $projectRoot", e)
-                return@addTool CallToolResult(
-                    content = listOf(TextContent("Error: Internal error while checking dependencies. Check server logs for details.")),
-                    isError = true
-                )
+                return@addTool errorResult("Error: Internal error while checking dependencies. Check server logs for details.")
             }
         }
     }

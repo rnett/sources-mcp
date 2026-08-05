@@ -151,9 +151,9 @@ or that provides query-based access to sources.
 2. **Background CAS cleanup** — COMPLETE — Periodically removes aged, unreferenced CAS entries and
    orphaned temp directories under a cross-process barrier shared with view synchronization.
 
-3. **Error message sanitization** — Ensure no absolute filesystem paths leak into MCP-facing
-   exception messages (Invariant #24 / Finding #22). Use dependency identifiers or session-relative
-   paths instead.
+3. **Error message sanitization** — COMPLETE — MCP-facing dependency synchronization errors are
+   path-free: analyzer preconditions use exact safe messages, unexpected failures use a fixed fallback,
+   and full project paths remain server-side only (Invariant #24 / Finding #22).
 
 4. **Improved diagnostic output** — Structured error responses from tools with clear recovery
    hints (e.g., "Package X failed to download: no source available", "Dependency Y not found in

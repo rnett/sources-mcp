@@ -6,6 +6,7 @@ import org.ossreviewtoolkit.model.AnalyzerResult
 import org.ossreviewtoolkit.model.config.AnalyzerConfiguration
 import org.ossreviewtoolkit.model.config.RepositoryConfiguration
 import org.ossreviewtoolkit.model.utils.convertToDependencyGraph
+import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -17,6 +18,12 @@ import kotlin.time.Duration.Companion.seconds
  * and the managed files metadata used for caching.
  */
 data class AnalyzeResult(val result: AnalyzerResult, val managedFiles: Analyzer.ManagedFileInfo)
+
+/**
+ * Reports a project-root precondition failure using an exact, path-free message.
+ * Full project paths are retained only in server-side logs.
+ */
+internal class ProjectAnalysisException(message: String) : IllegalArgumentException(message)
 
 /**
  * Coordination callbacks for deterministic managed-files cache tests.
@@ -51,6 +58,7 @@ class DependencyAnalyzer(
     private val nanoTimeSource: () -> Long = System::nanoTime,
     private val managedFilesCacheTestGate: ManagedFilesCacheTestGate? = null,
 ) {
+    private val logger = LoggerFactory.getLogger(DependencyAnalyzer::class.java)
     private val managedFilesCache =
         BoundedLruCache<Path, Pair<Long, Analyzer.ManagedFileInfo>>(managedFilesCacheMaxEntries)
     private var managedFilesResolutionCount = 0L
@@ -62,8 +70,14 @@ class DependencyAnalyzer(
         packageManagerOptions: Map<String, Map<String, String>> = emptyMap(),
         force: Boolean = false
     ): AnalyzeResult {
-        require(projectRoot.exists()) { "Project root does not exist: $projectRoot" }
-        require(projectRoot.isDirectory()) { "Project root is not a directory: $projectRoot" }
+        if (!projectRoot.exists()) {
+            logger.warn("Dependency analysis rejected non-existent project root: {}", projectRoot)
+            throw ProjectAnalysisException("projectRoot does not exist")
+        }
+        if (!projectRoot.isDirectory()) {
+            logger.warn("Dependency analysis rejected non-directory project root: {}", projectRoot)
+            throw ProjectAnalysisException("projectRoot is not a directory")
+        }
 
         var analyzerConfig = AnalyzerConfiguration()
         packageManagerOptions.forEach { (name, options) ->
@@ -75,7 +89,8 @@ class DependencyAnalyzer(
         val managedFiles = findProjectManagedFiles(projectRoot)
 
         if (managedFiles.managedFiles.isEmpty()) {
-            throw IllegalArgumentException("No supported projects found in $projectRoot")
+            logger.warn("Dependency analysis found no supported projects under project root: {}", projectRoot)
+            throw ProjectAnalysisException("projectRoot contains no supported projects")
         }
 
         if (!force) {

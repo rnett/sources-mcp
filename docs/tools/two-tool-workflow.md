@@ -34,7 +34,7 @@ The optional `scopes` array selects which synced view is checked by exact, case-
 
 ### `sync_dependencies(projectRoot, scopes?, fresh?, redownload?)`
 
-This explicit freshness sync point analyzes the project, downloads source artifacts, and creates the session view. `fresh=true` forces ORT re-analysis while reusing cached downloads; `redownload=true` forces source downloads. It returns the source `viewPath` and manifest metadata.
+This explicit freshness sync point analyzes the project, downloads source artifacts, and creates the session view. `projectRoot` must be a nonblank absolute local path of at most 4096 characters; relative and UNC paths are rejected before filesystem access. Analyzer precondition errors are exact and path-free, while unexpected failures return a fixed internal-error message; full project paths appear only in server logs. `fresh=true` forces ORT re-analysis while reusing cached downloads; `redownload=true` forces source downloads. It returns the source `viewPath` and manifest metadata.
 
 ## Inspect the Source View
 

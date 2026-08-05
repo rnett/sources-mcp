@@ -207,6 +207,63 @@ class SourcesMcpServerProtocolIntegrationTest {
     }
 
     @Test
+    fun syncDependenciesReturnsPathFreeErrorForNonExistentRoot() = runTest(timeout = 2.minutes) {
+        val missingRoot = fixtureRoot.resolve("missing-project").toAbsolutePath().normalize()
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val result = fixture.client.callTool(
+                name = "sync_dependencies",
+                arguments = mapOf("projectRoot" to missingRoot.toString()),
+            )
+            val markdown = result.markdown()
+
+            assertTrue(result.isError == true)
+            assertEquals("Error: projectRoot does not exist", markdown)
+            assertFalse(markdown.contains(missingRoot.toString()))
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun syncDependenciesReturnsPathFreeErrorForManifestlessDirectory() = runTest(timeout = 2.minutes) {
+        val manifestlessRoot = fixtureRoot.resolve("manifestless-project").createDirectories()
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val result = fixture.client.callTool(
+                name = "sync_dependencies",
+                arguments = mapOf("projectRoot" to manifestlessRoot.toString()),
+            )
+
+            assertTrue(result.isError == true)
+            assertEquals("Error: projectRoot contains no supported projects", result.markdown())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun syncDependenciesRejectsRelativeRoot() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val result = fixture.client.callTool(
+                name = "sync_dependencies",
+                arguments = mapOf("projectRoot" to "relative-project"),
+            )
+
+            assertTrue(result.isError == true)
+            assertEquals("Error: projectRoot must be an absolute path", result.markdown())
+        } finally {
+            fixture.close()
+        }
+    }
+    @Test
     fun readDependencySourcesReturnsRenderedMarkdownAndCreatesView() = runTest(timeout = 2.minutes) {
         val fixture = McpServerFixture(SourcesMcpServer(env))
         try {
