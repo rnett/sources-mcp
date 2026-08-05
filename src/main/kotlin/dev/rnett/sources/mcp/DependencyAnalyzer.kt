@@ -7,9 +7,10 @@ import org.ossreviewtoolkit.model.config.AnalyzerConfiguration
 import org.ossreviewtoolkit.model.config.RepositoryConfiguration
 import org.ossreviewtoolkit.model.utils.convertToDependencyGraph
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Result of analyzing dependencies, carrying both the analysis output
@@ -17,9 +18,42 @@ import kotlin.io.path.isDirectory
  */
 data class AnalyzeResult(val result: AnalyzerResult, val managedFiles: Analyzer.ManagedFileInfo)
 
+/**
+ * Coordination callbacks for deterministic managed-files cache tests.
+ *
+ * Implementations may observe protocol entry and pause a cache-miss winner, but cannot replace
+ * resolution, mutate cache state, or bypass the synchronized cache protocol.
+ */
+interface ManagedFilesCacheTestGate {
+    fun beforeProtocolLock(projectRoot: Path)
+
+    fun afterMissBeforeResolution(projectRoot: Path)
+}
+
+/**
+ * Resolves dependencies and caches managed-file discovery results in a process-local bounded LRU.
+ *
+ * The discovery cache is limited to [managedFilesCacheMaxEntries] entries (values above 100 are
+ * silently clamped to 100 by [BoundedLruCache], and non-positive values are rejected). Entries use
+ * insertion-based [managedFilesTtl]; hits do not extend their lifetime. [BoundedLruCache] makes
+ * individual operations thread-safe, while an outer monitor makes get, TTL validation,
+ * invalidation, and miss computation one atomic protocol. This satisfies Invariant #30 without
+ * caching file contents: the discovered file set is cached, but hashes always read current bytes.
+ *
+ * [managedFilesCacheTestGate] is a null-default coordination seam for tests only. It observes entry
+ * before the protocol lock and a confirmed miss while that lock is held; it cannot alter policy or
+ * provide a resolution.
+ */
 class DependencyAnalyzer(
-    private val cacheService: DependencyCacheService = DependencyCacheService()
+    private val cacheService: DependencyCacheService = DependencyCacheService(),
+    managedFilesCacheMaxEntries: Int = 100,
+    private val managedFilesTtl: Duration = 60.seconds,
+    private val nanoTimeSource: () -> Long = System::nanoTime,
+    private val managedFilesCacheTestGate: ManagedFilesCacheTestGate? = null,
 ) {
+    private val managedFilesCache =
+        BoundedLruCache<Path, Pair<Long, Analyzer.ManagedFileInfo>>(managedFilesCacheMaxEntries)
+    private var managedFilesResolutionCount = 0L
     /**
      * Takes a project root (any ecosystem) and returns an ORT dependency analysis result.
      */
@@ -77,34 +111,33 @@ class DependencyAnalyzer(
         return DependencyCacheService.calculateCacheKey(mf)
     }
 
-    /**
-     * Resolves managed files with a TTL-based cache keyed by project root.
-     * Prevents redundant [Analyzer.findManagedFiles] calls during sync/check cycles.
-     */
     private fun resolveManagedFilesCached(projectRoot: Path): Analyzer.ManagedFileInfo {
-        val now = System.nanoTime()
-        val ttlNanos = TimeUnit.SECONDS.toNanos(60)
-
-        val cached = managedFilesCache.computeIfPresent(projectRoot) { _, entry ->
-            if (now - entry.first < ttlNanos) {
-                entry // Hit: within TTL
-            } else {
-                null // Expired: evict
-            }
-        }
-
-        val resolved = cached?.second ?: run {
-            // Cache miss or expired: re-resolve
-            findProjectManagedFiles(projectRoot)
-        }
-
-        // Ensure entry exists/refreshed with current timestamp
-        managedFilesCache.getOrPut(projectRoot) { now to resolved }
-
-        return resolved
+        managedFilesCacheTestGate?.beforeProtocolLock(projectRoot)
+        return resolveManagedFilesUnderLock(projectRoot)
     }
 
-    private val managedFilesCache = mutableMapOf<Path, Pair<Long, Analyzer.ManagedFileInfo>>()
+    @Synchronized
+    private fun resolveManagedFilesUnderLock(projectRoot: Path): Analyzer.ManagedFileInfo {
+        val now = nanoTimeSource()
+        val cached = managedFilesCache[projectRoot]
+        if (cached != null && now - cached.first < managedFilesTtl.inWholeNanoseconds) {
+            return cached.second
+        }
+        if (cached != null) {
+            managedFilesCache.invalidate(projectRoot)
+        }
+
+        return managedFilesCache.computeIfAbsent(projectRoot) {
+            managedFilesCacheTestGate?.afterMissBeforeResolution(projectRoot)
+            managedFilesResolutionCount++
+            now to findProjectManagedFiles(projectRoot)
+        }.second
+    }
+
+    internal fun managedFilesCacheSize(): Long = managedFilesCache.size()
+
+    @Synchronized
+    internal fun managedFilesResolutionCount(): Long = managedFilesResolutionCount
 
     private fun findProjectManagedFiles(projectRoot: Path) = Analyzer(AnalyzerConfiguration()).findManagedFiles(
         absoluteProjectPath = projectRoot.toFile(), // ORT API requires java.io.File

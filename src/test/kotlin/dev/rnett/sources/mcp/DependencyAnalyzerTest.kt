@@ -1,13 +1,22 @@
 package dev.rnett.sources.mcp
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class DependencyAnalyzerTest {
 
@@ -165,6 +174,135 @@ class DependencyAnalyzerTest {
 
         val expectedEmptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         assertEquals(expectedEmptyHash, hash)
+    }
+
+    @Test
+    fun testManagedFilesCacheEnforcesSizeBound() {
+        val boundedAnalyzer = DependencyAnalyzer(testCacheService, managedFilesCacheMaxEntries = 3)
+
+        repeat(5) { index ->
+            val project = tempDir.resolve("bounded-$index")
+            createPomProject(project, "bounded-$index")
+            boundedAnalyzer.computeDepHash(project)
+            assertTrue(boundedAnalyzer.managedFilesCacheSize() <= 3)
+        }
+
+        assertEquals(3, boundedAnalyzer.managedFilesCacheSize())
+    }
+
+    @Test
+    fun testManagedFilesCacheEvictionIsTransparent() {
+        val boundedAnalyzer = DependencyAnalyzer(testCacheService, managedFilesCacheMaxEntries = 1)
+        val projectA = tempDir.resolve("eviction-a")
+        val projectB = tempDir.resolve("eviction-b")
+        createPomProject(projectA, "eviction-a")
+        createPomProject(projectB, "eviction-b")
+
+        val firstHash = boundedAnalyzer.computeDepHash(projectA)
+        boundedAnalyzer.computeDepHash(projectB)
+        val hashAfterEviction = boundedAnalyzer.computeDepHash(projectA)
+
+        assertEquals(firstHash, hashAfterEviction)
+        assertEquals(3, boundedAnalyzer.managedFilesResolutionCount())
+        assertEquals(1, boundedAnalyzer.managedFilesCacheSize())
+    }
+
+    @Test
+    fun testManagedFilesDiscoveryIsReusedWithinTtl() {
+        val now = AtomicLong(0)
+        val ttlAnalyzer = DependencyAnalyzer(
+            testCacheService,
+            managedFilesTtl = 10.seconds,
+            nanoTimeSource = now::get,
+        )
+        val project = tempDir.resolve("within-ttl")
+        createPomProject(project, "within-ttl")
+
+        val initialHash = ttlAnalyzer.computeDepHash(project)
+        project.resolve("build.gradle").writeText("plugins { id 'java' }")
+        now.set(9.seconds.inWholeNanoseconds)
+        val withinTtlHash = ttlAnalyzer.computeDepHash(project)
+
+        assertEquals(initialHash, withinTtlHash)
+        assertEquals(1, ttlAnalyzer.managedFilesResolutionCount())
+    }
+
+    @Test
+    fun testManagedFilesDiscoveryRefreshesAfterTtl() {
+        val now = AtomicLong(0)
+        val ttlAnalyzer = DependencyAnalyzer(
+            testCacheService,
+            managedFilesTtl = 10.seconds,
+            nanoTimeSource = now::get,
+        )
+        val project = tempDir.resolve("expired-ttl")
+        createPomProject(project, "expired-ttl")
+
+        val initialHash = ttlAnalyzer.computeDepHash(project)
+        project.resolve("build.gradle").writeText("plugins { id 'java' }")
+        now.set(11.seconds.inWholeNanoseconds)
+        val refreshedHash = ttlAnalyzer.computeDepHash(project)
+
+        assertNotEquals(initialHash, refreshedHash)
+        assertEquals(2, ttlAnalyzer.managedFilesResolutionCount())
+    }
+
+    @Test
+    fun testManagedFileContentChangesAreImmediateWithinTtl() {
+        val now = AtomicLong(0)
+        val ttlAnalyzer = DependencyAnalyzer(
+            testCacheService,
+            managedFilesTtl = 10.seconds,
+            nanoTimeSource = now::get,
+        )
+        val project = tempDir.resolve("content-change")
+        createPomProject(project, "content-before")
+
+        val initialHash = ttlAnalyzer.computeDepHash(project)
+        createPomProject(project, "content-after")
+        now.set(1.seconds.inWholeNanoseconds)
+        val changedHash = ttlAnalyzer.computeDepHash(project)
+
+        assertNotEquals(initialHash, changedHash)
+        assertEquals(1, ttlAnalyzer.managedFilesResolutionCount())
+    }
+
+    @Test
+    fun testConcurrentManagedFilesMissesShareOneResolution() = runBlocking {
+        val callers = 8
+        val allAttempted = CountDownLatch(callers)
+        val missEstablished = CountDownLatch(1)
+        val allowResolution = CountDownLatch(1)
+        val project = tempDir.resolve("concurrent-miss")
+        createPomProject(project, "concurrent-miss")
+        val gate = object : ManagedFilesCacheTestGate {
+            override fun beforeProtocolLock(projectRoot: Path) {
+                if (projectRoot == project) allAttempted.countDown()
+            }
+
+            override fun afterMissBeforeResolution(projectRoot: Path) {
+                if (projectRoot == project) {
+                    missEstablished.countDown()
+                    check(allowResolution.await(10, TimeUnit.SECONDS))
+                }
+            }
+        }
+        val concurrentAnalyzer = DependencyAnalyzer(
+            testCacheService,
+            managedFilesCacheTestGate = gate,
+        )
+        val resolutionsBefore = concurrentAnalyzer.managedFilesResolutionCount()
+
+        val hashes = List(callers) {
+            async(Dispatchers.Default) { concurrentAnalyzer.computeDepHash(project) }
+        }
+        assertTrue(missEstablished.await(10, TimeUnit.SECONDS))
+        assertTrue(allAttempted.await(10, TimeUnit.SECONDS))
+        allowResolution.countDown()
+        val results = hashes.awaitAll()
+
+        assertEquals(1, results.toSet().size)
+        assertEquals(1, concurrentAnalyzer.managedFilesResolutionCount() - resolutionsBefore)
     }
 
     private fun createPomProject(dir: Path, artifactId: String) {

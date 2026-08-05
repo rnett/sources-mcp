@@ -7,7 +7,12 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 
 import org.ossreviewtoolkit.analyzer.Analyzer
 import org.ossreviewtoolkit.model.config.AnalyzerConfiguration
@@ -30,6 +35,9 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
@@ -725,6 +733,259 @@ class SourcesViewServiceTest {
 
         // check() must not have populated the in-memory cache.
         assertNull(service.getView(tempDir, emptySet()))
+    }
+
+    @Test
+    fun testViewCapacityEvictionRetainsInFlightHolderUntilDeparture() = runBlocking {
+        setupSyncScenario("capacity-in-flight", "k1", "k2", "k3", "k4")
+        service = SourcesViewService(
+            dependencyAnalyzer = analyzer,
+            downloader = downloader,
+            env = env,
+            viewCacheMaxEntries = 3,
+        )
+        val k1Scopes = setOf("k1")
+        val k1 = ViewCacheKey.create(tempDir, k1Scopes)
+        service.sync(tempDir, k1Scopes)
+        service.sync(tempDir, setOf("k2"))
+        service.sync(tempDir, setOf("k3"))
+
+        val redownloadEntered = CountDownLatch(1)
+        val releaseRedownload = CountDownLatch(1)
+        val analysisInvocation = AtomicInteger()
+        val analyzeResult = testAnalyzeResult("capacity-in-flight", setOf("k1", "k2", "k3", "k4"))
+        every { analyzer.analyzeDependencies(tempDir, force = any()) } answers {
+            if (analysisInvocation.incrementAndGet() == 1) {
+                redownloadEntered.countDown()
+                check(releaseRedownload.await(10, TimeUnit.SECONDS))
+            }
+            analyzeResult
+        }
+        val inFlight = async(Dispatchers.Default) {
+            service.sync(tempDir, k1Scopes, SyncMode.REDOWNLOAD_SOURCES)
+        }
+        assertTrue(redownloadEntered.await(10, TimeUnit.SECONDS))
+        assertEquals(1, service.syncMutexUsersForTest(k1))
+
+        service.capacityEvictionVictimSelectorForTest = { keys, excess ->
+            assertTrue(k1 in keys)
+            assertEquals(1, excess)
+            listOf(k1)
+        }
+        service.sync(tempDir, setOf("k4"))
+
+        assertTrue(k1 !in service.viewCacheKeysSnapshot())
+        assertEquals(1, service.syncMutexUsersForTest(k1))
+        assertTrue(service.viewCacheKeysSnapshot().size <= 3)
+
+        releaseRedownload.countDown()
+        inFlight.await()
+        assertTrue(k1 !in service.syncMutexKeysSnapshot())
+        assertTrue(service.viewCacheKeysSnapshot().size <= 3)
+    }
+
+    @Test
+    fun testViewCapacityEvictionRemovesIdleHolderAndPreservesDiskView() = runTest {
+        setupSyncScenario("capacity-idle", "k1", "k2", "k3", "k4")
+        service = SourcesViewService(
+            dependencyAnalyzer = analyzer,
+            downloader = downloader,
+            env = env,
+            viewCacheMaxEntries = 3,
+        )
+        val k1Scopes = setOf("k1")
+        val k1 = ViewCacheKey.create(tempDir, k1Scopes)
+        val evictedView = service.sync(tempDir, k1Scopes)
+        service.sync(tempDir, setOf("k2"))
+        service.sync(tempDir, setOf("k3"))
+        service.installIdleSyncMutexHolderForTest(k1)
+        service.capacityEvictionVictimSelectorForTest = { _, _ -> listOf(k1) }
+
+        service.sync(tempDir, setOf("k4"))
+
+        assertTrue(k1 !in service.viewCacheKeysSnapshot())
+        assertTrue(k1 !in service.syncMutexKeysSnapshot())
+        assertTrue(service.viewCacheKeysSnapshot().size <= 3)
+        assertTrue(evictedView.baseDir.exists())
+        assertTrue(evictedView.baseDir.resolve("manifest.json").exists())
+        val diskCheck = service.check(tempDir, k1Scopes)
+        assertTrue(diskCheck.viewExists)
+    }
+
+    @Test
+    fun testSyncMutexRegistryIsTransientAcrossSuccessFailureAndStaleReplacement() = runTest {
+        setupSyncScenario("registry-lifecycle", "success", "stale")
+        service.sync(tempDir, setOf("success"))
+        assertTrue(service.syncMutexKeysSnapshot().isEmpty())
+
+        every { analyzer.analyzeDependencies(tempDir, force = any()) } throws IOException("analysis failed")
+        repeat(4) { index ->
+            assertFailsWith<IOException> {
+                service.sync(tempDir, setOf("failure-$index"))
+            }
+            assertTrue(service.syncMutexKeysSnapshot().isEmpty())
+            assertTrue(ViewCacheKey.create(tempDir, setOf("failure-$index")) !in service.viewCacheKeysSnapshot())
+        }
+
+        setupSyncScenario("registry-lifecycle", "success", "stale")
+        val staleScopes = setOf("stale")
+        val staleKey = ViewCacheKey.create(tempDir, staleScopes)
+        val staleView = service.sync(tempDir, staleScopes)
+        staleView.baseDir.deleteRecursively()
+        assertNull(service.getView(tempDir, staleScopes))
+        assertTrue(staleKey !in service.viewCacheKeysSnapshot())
+        service.sync(tempDir, staleScopes)
+        assertTrue(staleKey in service.viewCacheKeysSnapshot())
+        assertTrue(service.syncMutexKeysSnapshot().isEmpty())
+    }
+
+    @Test
+    fun testOverlappingSameKeySyncsRetainOneMutexAfterFirstCallerDeparts() = runBlocking {
+        setupSyncScenario("registry-race", "race")
+        val scopes = setOf("race")
+        val key = ViewCacheKey.create(tempDir, scopes)
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val secondBeforeOccupancy = CountDownLatch(1)
+        val releaseSecondIntoOccupancy = CountDownLatch(1)
+        val secondEntered = CountDownLatch(1)
+        val releaseSecond = CountDownLatch(1)
+        val thirdEntered = CountDownLatch(1)
+        val releaseThird = CountDownLatch(1)
+        val invocation = AtomicInteger()
+        val occupancy = AtomicInteger()
+        val maxConcurrent = AtomicInteger()
+        val casDir = env.casDir.resolve("hash-registry-race")
+
+        coEvery { downloader.downloadSources(any(), forceRedownload = true) } coAnswers {
+            when (invocation.incrementAndGet()) {
+                1 -> {
+                    enterOccupancy(occupancy, maxConcurrent)
+                    firstEntered.countDown()
+                    check(releaseFirst.await(10, TimeUnit.SECONDS))
+                    occupancy.decrementAndGet()
+                }
+                2 -> {
+                    secondBeforeOccupancy.countDown()
+                    check(releaseSecondIntoOccupancy.await(10, TimeUnit.SECONDS))
+                    enterOccupancy(occupancy, maxConcurrent)
+                    secondEntered.countDown()
+                    check(releaseSecond.await(10, TimeUnit.SECONDS))
+                    occupancy.decrementAndGet()
+                }
+                3 -> {
+                    enterOccupancy(occupancy, maxConcurrent)
+                    thirdEntered.countDown()
+                    check(releaseThird.await(10, TimeUnit.SECONDS))
+                    occupancy.decrementAndGet()
+                }
+            }
+            casDir
+        }
+
+        val first = async(Dispatchers.Default) {
+            service.sync(tempDir, scopes, SyncMode.REDOWNLOAD_SOURCES)
+        }
+        assertTrue(firstEntered.await(10, TimeUnit.SECONDS))
+        val second = async(Dispatchers.Default) {
+            service.sync(tempDir, scopes, SyncMode.REDOWNLOAD_SOURCES)
+        }
+        awaitUsers(key, 2)
+        assertEquals(1, maxConcurrent.get())
+
+        releaseFirst.countDown()
+        assertTrue(secondBeforeOccupancy.await(10, TimeUnit.SECONDS))
+        first.await()
+        assertEquals(1, service.syncMutexUsersForTest(key))
+        releaseSecondIntoOccupancy.countDown()
+        assertTrue(secondEntered.await(10, TimeUnit.SECONDS))
+
+        val third = async(Dispatchers.Default) {
+            service.sync(tempDir, scopes, SyncMode.REDOWNLOAD_SOURCES)
+        }
+        awaitUsers(key, 2)
+        assertEquals(1L, thirdEntered.count)
+        assertEquals(1, maxConcurrent.get())
+
+        releaseSecond.countDown()
+        second.await()
+        assertTrue(thirdEntered.await(10, TimeUnit.SECONDS))
+        releaseThird.countDown()
+        third.await()
+
+        assertEquals(1, maxConcurrent.get())
+        assertTrue(service.syncMutexKeysSnapshot().isEmpty())
+    }
+
+    @Test
+    fun testCapacityEvictionKeepsLateSameKeyCallerOnInFlightHolder() = runBlocking {
+        setupSyncScenario("eviction-race", "k1", "k2")
+        service = SourcesViewService(
+            dependencyAnalyzer = analyzer,
+            downloader = downloader,
+            env = env,
+            viewCacheMaxEntries = 1,
+        )
+        val scopes = setOf("k1")
+        val key = ViewCacheKey.create(tempDir, scopes)
+        service.sync(tempDir, scopes)
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val lateEntered = CountDownLatch(1)
+        val releaseLate = CountDownLatch(1)
+        val invocation = AtomicInteger()
+        val analyzeResult = testAnalyzeResult("eviction-race", setOf("k1", "k2"))
+        every { analyzer.analyzeDependencies(tempDir, force = any()) } answers {
+            when (invocation.incrementAndGet()) {
+                1 -> {
+                    firstEntered.countDown()
+                    check(releaseFirst.await(10, TimeUnit.SECONDS))
+                }
+                3 -> {
+                    lateEntered.countDown()
+                    check(releaseLate.await(10, TimeUnit.SECONDS))
+                }
+            }
+            analyzeResult
+        }
+        val first = async(Dispatchers.Default) {
+            service.sync(tempDir, scopes, SyncMode.REDOWNLOAD_SOURCES)
+        }
+        assertTrue(firstEntered.await(10, TimeUnit.SECONDS))
+        service.capacityEvictionVictimSelectorForTest = { _, _ -> listOf(key) }
+        service.sync(tempDir, setOf("k2"))
+        assertTrue(key !in service.viewCacheKeysSnapshot())
+        assertEquals(1, service.syncMutexUsersForTest(key))
+
+        val late = async(Dispatchers.Default) {
+            service.sync(tempDir, scopes, SyncMode.REDOWNLOAD_SOURCES)
+        }
+        awaitUsers(key, 2)
+        assertEquals(1L, lateEntered.count)
+
+        releaseFirst.countDown()
+        first.await()
+        assertTrue(lateEntered.await(10, TimeUnit.SECONDS))
+        releaseLate.countDown()
+        late.await()
+        assertTrue(key !in service.syncMutexKeysSnapshot())
+    }
+
+    private fun testAnalyzeResult(pkgName: String, scopes: Set<String>): AnalyzeResult {
+        val managedFiles = mockk<Analyzer.ManagedFileInfo>()
+        every { managedFiles.managedFiles } returns emptyMap()
+        return AnalyzeResult(makeAnalyzerResult(makePkg(makePkgId(pkgName)) to scopes), managedFiles)
+    }
+
+    private suspend fun awaitUsers(key: ViewCacheKey, expected: Int) {
+        withTimeout(10_000) {
+            while (service.syncMutexUsersForTest(key) != expected) yield()
+        }
+    }
+
+    private fun enterOccupancy(occupancy: AtomicInteger, maxConcurrent: AtomicInteger) {
+        val current = occupancy.incrementAndGet()
+        maxConcurrent.updateAndGet { previous -> maxOf(previous, current) }
     }
 
     // --- Cancellation carve-out tests (T2.7) ---

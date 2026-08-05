@@ -43,6 +43,7 @@ class SourcesViewService(
         BoundedLruCache(dedupCacheMaxEntries),
     ),
     private val casGcBarrierTimeout: KotlinDuration = 10.minutes,
+    private val viewCacheMaxEntries: Int = MAX_CACHE_SIZE,
 ) {
     private val logger = LoggerFactory.getLogger(SourcesViewService::class.java)
     private val json = Json { prettyPrint = true }
@@ -59,8 +60,19 @@ class SourcesViewService(
         private const val MAX_DEPENDENCIES = 50_000
     }
 
+    private class SyncMutexEntry(
+        val mutex: Mutex = Mutex(),
+        var users: Int = 0,
+    )
+
     private val viewCache = ConcurrentHashMap<ViewCacheKey, SessionView>()
-    private val syncMutexes = ConcurrentHashMap<ViewCacheKey, Mutex>()
+    private val syncMutexes = ConcurrentHashMap<ViewCacheKey, SyncMutexEntry>()
+
+    internal var capacityEvictionVictimSelectorForTest: ((Set<ViewCacheKey>, Int) -> List<ViewCacheKey>)? = null
+
+    init {
+        require(viewCacheMaxEntries > 0) { "viewCacheMaxEntries must be positive" }
+    }
 
     private val parallelism: Int = System.getenv("SOURCES_VIEW_PARALLELISM")?.toIntOrNull()
         ?: Runtime.getRuntime().availableProcessors()
@@ -95,9 +107,11 @@ class SourcesViewService(
             getValidCachedView(cacheKey)?.let { return it }
         }
 
-        val mutex = syncMutexes.computeIfAbsent(cacheKey) { Mutex() }
+        val entry = syncMutexes.compute(cacheKey) { _, existing ->
+            (existing ?: SyncMutexEntry()).also { it.users++ }
+        }!!
         return try {
-            mutex.withLock {
+            entry.mutex.withLock {
                 // REDOWNLOAD_SOURCES bypasses the cached-view shortcut to force re-download.
                 if (mode != SyncMode.REDOWNLOAD_SOURCES) {
                     getValidCachedView(cacheKey)?.let { return@withLock it }
@@ -181,7 +195,14 @@ class SourcesViewService(
                 }
             }
         } finally {
-            syncMutexes.remove(cacheKey)
+            syncMutexes.compute(cacheKey) { _, existing ->
+                if (existing == null) {
+                    null
+                } else {
+                    existing.users--
+                    if (existing.users == 0) null else existing
+                }
+            }
         }
     }
 
@@ -583,6 +604,27 @@ class SourcesViewService(
         viewCache.remove(cacheKey)
     }
 
+    internal fun viewCacheKeysSnapshot(): Set<ViewCacheKey> = viewCache.keys.toSet()
+
+    internal fun syncMutexKeysSnapshot(): Set<ViewCacheKey> = syncMutexes.keys.toSet()
+
+    internal fun syncMutexUsersForTest(key: ViewCacheKey): Int? {
+        var users: Int? = null
+        syncMutexes.computeIfPresent(key) { _, entry ->
+            users = entry.users
+            entry
+        }
+        return users
+    }
+
+    internal fun installIdleSyncMutexHolderForTest(key: ViewCacheKey) {
+        require(viewCache.containsKey(key)) { "An idle holder requires an existing view-cache key" }
+        syncMutexes.compute(key) { _, existing ->
+            require(existing == null) { "A sync-mutex holder already exists for the key" }
+            SyncMutexEntry()
+        }
+    }
+
     private suspend fun createLink(linkPath: Path, targetPath: Path) {
         if (isWindows) {
             createJunction(linkPath, targetPath)
@@ -660,16 +702,28 @@ class SourcesViewService(
     }
 
     /**
-     * Evicts the oldest entries from [viewCache] when it exceeds [MAX_CACHE_SIZE].
-     * Uses a first-entry scan to remove the oldest keys; ensures bounded memory growth.
-     * Paired with [syncMutexes] cleanup via [Invariant #23].
+     * Immediately trims [viewCache] to [viewCacheMaxEntries] using the existing approximate order.
+     *
+     * Paired registry cleanup removes idle holders, but retains in-flight holders so overlapping
+     * callers keep one mutex. The final registered caller then removes the holder (Invariant #32's
+     * in-flight exemption). A later in-flight sync may legitimately reinsert the evicted view.
      */
     private fun evictCacheIfNecessary() {
-        if (viewCache.size <= MAX_CACHE_SIZE) return
-        val keysToEvict = viewCache.keys.take(viewCache.size - MAX_CACHE_SIZE)
+        if (viewCache.size <= viewCacheMaxEntries) return
+
+        val excess = viewCache.size - viewCacheMaxEntries
+        val snapshot = viewCache.keys.toSet()
+        val keysToEvict = capacityEvictionVictimSelectorForTest?.invoke(snapshot, excess)?.also { selected ->
+            require(selected.size == excess) { "Capacity victim selector must return exactly $excess keys" }
+            require(selected.toSet().size == selected.size) { "Capacity victim selector returned duplicate keys" }
+            require(selected.all(snapshot::contains)) { "Capacity victim selector returned an unknown key" }
+        } ?: viewCache.keys.take(excess)
+
         for (key in keysToEvict) {
             viewCache.remove(key)
-            syncMutexes.remove(key)
+            syncMutexes.computeIfPresent(key) { _, entry ->
+                if (entry.users == 0) null else entry
+            }
         }
     }
 }
