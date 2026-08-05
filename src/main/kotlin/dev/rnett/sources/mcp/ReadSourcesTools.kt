@@ -14,7 +14,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.slf4j.LoggerFactory
-import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 internal const val READ_SOURCES_TOOL_DESCRIPTION =
@@ -106,28 +105,6 @@ class ReadSourcesTools(
         }
     }
 
-    private fun validateProjectRoot(content: String): Path {
-        if (content.length > 4096) {
-            throw ProjectRootValidationException("projectRoot exceeds 4096 characters")
-        }
-
-        val path = try {
-            Path.of(content)
-        } catch (_: InvalidPathException) {
-            throw ProjectRootValidationException("projectRoot must be an absolute path")
-        }
-        val isUnc = content.startsWith("\\\\") || content.startsWith("//") ||
-            path.root?.toString()?.let { it.startsWith("\\\\") || it.startsWith("//") } == true
-
-        if (!path.isAbsolute && !isUnc) {
-            throw ProjectRootValidationException("projectRoot must be an absolute path")
-        }
-        if (isUnc) {
-            throw ProjectRootValidationException("projectRoot must be a local path (UNC paths are not supported)")
-        }
-        return path.normalize()
-    }
-
     private fun render(sessionView: SessionView): String {
         val manifest = sessionView.manifest
         val coordinates = manifest.dependencies.map { it.id }.sorted().take(MAX_RENDERED_DEPENDENCIES)
@@ -163,8 +140,6 @@ class ReadSourcesTools(
         content = listOf(TextContent(message)),
         isError = true,
     )
-
-    private class ProjectRootValidationException(message: String) : IllegalArgumentException(message)
 
     private companion object {
         const val MAX_RENDERED_DEPENDENCIES = 200

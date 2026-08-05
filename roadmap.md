@@ -5,7 +5,7 @@
 > This roadmap identifies the remaining work to complete a v1 of the sources-mcp MCP server,
 > organized into phases.
 >
-> **Status**: ✓ Phases 0, 1, and 2a complete; Phase 2b deferred; Phases 3–6 future
+> **Status**: ✓ Phases 0, 1, 2a, and 2b complete; Phases 3–6 future
 >
 
 ---
@@ -93,8 +93,7 @@ Step 8 (KMP cross-artifact deduplication) remains deferred to Phase 2b.
 
 ## Phase 2b: KMP Cross-Artifact Deduplication
 
-Deferred from Phase 2a. Step 8 of the NORMALIZATION.md pipeline: content-hash matching
-between `common` and platform artifacts to remove duplicates from the view.
+**Status**: COMPLETE — Content-hash matching between `common` and platform artifacts is implemented.
 Also covers KMP platform suffixing (`Actuals.jvm.kt`).
 
 ### Scope
@@ -124,14 +123,13 @@ or that provides query-based access to sources.
 
 ### Candidate Tools
 
-1. **`read_sources`** — Single-call tool: given a project root (and optional scopes, ecosystem
+1. **`read_sources`** — COMPLETE — Single-call tool: given a project root (and optional scopes, ecosystem
    filters), runs the full sync pipeline and returns the view path. From GAP_ANALYSIS Gap #5.
 
-2. **`search_sources`** / query tool — Search across dependency sources within the current view
-   for symbols or text. Could leverage Lucene indexes over the dependency graph.
+2. **`search_sources`** / query tool — DEFERRED — Search remains agent-side; the agent's own grep/tilth tools
+   operating on the view directory are sufficient for now.
 
-3. **Scope-aware `check_dependencies` with `scopes` param** — Already spec'd from Finding #5;
-   extends the existing tool rather than creating a new one.
+3. **Scope-aware `check_dependencies` with `scopes` param** — COMPLETE — `check_dependencies` is scope-aware at view-selection level: exact scope-set identity when scoped, newest view across cache and disk otherwise. From the `2026-08-03-scope-aware-check-dependencies` change.
 
 **Design questions**:
 - Should `read_sources` be a separate tool or just a convenience wrapper calling the existing
@@ -223,6 +221,6 @@ dependencies on Phase 0 for correct compilation of integration tests.
 
 ## Recommended Next OpenSpec Proposal
 
-**Phases 0, 1, and 2a are complete.** Phase 2b remains deferred.
+**Phases 0, 1, 2a, and 2b are complete.**
 
-The next proposal should target one of Phases 3–6, which remain future work.
+The next proposal is Phase 3 item 3: **Scope-aware `check_dependencies` with `scopes` param**, for which an OpenSpec proposal already exists at `openspec/changes/2026-08-03-scope-aware-check-dependencies/`. Note that server-side search (`search_sources`) has been deferred as search remains agent-side.

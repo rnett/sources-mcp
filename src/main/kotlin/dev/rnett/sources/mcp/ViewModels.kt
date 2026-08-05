@@ -71,6 +71,7 @@ data class StalenessCheck(
     val depHash: String?,
     val currentDepHash: String,
     val dependencyCount: Int?,
+    val scopes: Set<String> = emptySet(),
     val error: String? = null,
     val failedDependencies: List<String> = emptyList(),
 )

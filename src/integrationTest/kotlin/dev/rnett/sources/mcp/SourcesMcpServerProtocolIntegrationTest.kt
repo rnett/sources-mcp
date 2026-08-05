@@ -106,6 +106,71 @@ class SourcesMcpServerProtocolIntegrationTest {
             assertEquals("N/A", fields["depHash"])
             assertEquals(expectedHash, fields["currentDepHash"])
             assertEquals("N/A", fields["dependencyCount"])
+            assertEquals("N/A", fields["scopes"])
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun checkDependenciesWithScopesReturnsNoViewForUnsyncedScope() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val result = fixture.client.callTool(
+                name = "check_dependencies",
+                arguments = mapOf(
+                    "projectRoot" to projectDir.toString(),
+                    "scopes" to listOf("devDependencies"),
+                ),
+            )
+            val markdown = result.markdown()
+            val fields = markdown.renderedFields()
+
+            assertFalse(result.isError == true, "an unknown scope name must not be an error")
+            assertContains(markdown, "## Dependencies Check")
+            assertEquals("false", fields["viewExists"])
+            assertEquals("false", fields["fresh"])
+            assertEquals("N/A", fields["age"])
+            assertEquals("N/A", fields["depHash"])
+            assertEquals("N/A", fields["dependencyCount"])
+            assertEquals("N/A", fields["scopes"])
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun checkDependenciesWithScopesMatchesSyncedScopedView() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            val syncResult = fixture.client.callTool(
+                name = "sync_dependencies",
+                arguments = mapOf(
+                    "projectRoot" to projectDir.toString(),
+                    "scopes" to listOf("dependencies"),
+                ),
+            )
+            assertFalse(syncResult.isError == true, "sync_dependencies should succeed for the scoped view")
+
+            val result = fixture.client.callTool(
+                name = "check_dependencies",
+                arguments = mapOf(
+                    "projectRoot" to projectDir.toString(),
+                    "scopes" to listOf("dependencies"),
+                ),
+            )
+            val markdown = result.markdown()
+            val fields = markdown.renderedFields()
+
+            assertFalse(result.isError == true)
+            assertEquals("true", fields["viewExists"])
+            assertEquals("dependencies", fields["scopes"])
+            assertNotNull(fields["depHash"])
+            assertNotNull(fields["currentDepHash"])
         } finally {
             fixture.close()
         }

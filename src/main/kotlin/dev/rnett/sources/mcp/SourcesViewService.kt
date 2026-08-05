@@ -409,92 +409,112 @@ class SourcesViewService(
      *   `fresh: false` or `viewExists: false` when `sync()` is needed, plus diagnostic fields.
      */
     suspend fun check(projectRoot: Path, scopes: Set<String> = emptySet()): StalenessCheck {
-        val currentDepHash = runCatching { dependencyAnalyzer.computeDepHash(projectRoot) }.getOrNull()
-            ?: return StalenessCheck(viewExists = false, fresh = false, age = null, depHash = null, currentDepHash = "", dependencyCount = null)
+        val currentDepHash: String = try {
+            dependencyAnalyzer.computeDepHash(projectRoot)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Ordinary hash failures remain the specified non-error empty-hash result.
+            return StalenessCheck(
+                viewExists = false,
+                fresh = false,
+                age = null,
+                depHash = null,
+                currentDepHash = "",
+                dependencyCount = null,
+            )
+        }
 
         val normalizedRoot = runCatching { projectRoot.toAbsolutePath().normalize().toRealPath() }
             .getOrDefault(projectRoot.toAbsolutePath().normalize())
 
-        // When scopes are specified, do a direct O(1) cache-key lookup first
-        if (scopes.isNotEmpty()) {
-            val cacheKey = ViewCacheKey.create(projectRoot, scopes)
-            val view = viewCache[cacheKey]
-            if (view != null) {
-                val manifest = view.manifest
-                val age = computeAge(manifest.timestamp)
-                return StalenessCheck(
-                    viewExists = true,
-                    fresh = manifest.depHash == currentDepHash,
-                    age = age,
-                    depHash = manifest.depHash,
-                    currentDepHash = currentDepHash,
-                    dependencyCount = manifest.dependencies.size,
-                    failedDependencies = manifest.failedDependencies
-                )
+        val candidates = mutableListOf<ViewManifest>()
+
+        // In-memory cache: entries whose normalized root matches, whose view directory still exists
+        // (dead entries are evicted), and whose scope set matches the scope rule. A check never adds entries.
+        for ((key, view) in viewCache.entries) {
+            if (key.normalizedProjectRoot != normalizedRoot) continue
+            if (!view.isValid()) {
+                viewCache.remove(key)
+                logger.warn("Evicted stale cache entry for view ${view.sessionId} - directory no longer exists")
+                continue
             }
+            if (!matchesScopeRule(key.scopes, scopes)) continue
+            candidates += view.manifest
         }
 
-        val cachedEntry = viewCache.entries.firstOrNull { it.key.normalizedProjectRoot == normalizedRoot }
-        if (cachedEntry != null) {
-            val manifest = cachedEntry.value.manifest
-            val age = computeAge(manifest.timestamp)
-            return StalenessCheck(
-                viewExists = true,
-                fresh = manifest.depHash == currentDepHash,
-                age = age,
-                depHash = manifest.depHash,
-                currentDepHash = currentDepHash,
-                dependencyCount = manifest.dependencies.size,
-                failedDependencies = manifest.failedDependencies
-            )
-        }
-
-        val diskResult = findViewOnDisk(projectRoot, currentDepHash, scopes)
-        if (diskResult != null) return diskResult
-
-        return StalenessCheck(
-            viewExists = false,
-            fresh = false,
-            age = null,
-            depHash = null,
-            currentDepHash = currentDepHash,
-            dependencyCount = null
-        )
-    }
-
-    private fun computeAge(timestamp: String): Duration? =
-        runCatching { Duration.between(Instant.parse(timestamp), Instant.now()) }.getOrNull()
-
-    private fun findViewOnDisk(projectRoot: Path, currentDepHash: String, scopes: Set<String> = emptySet()): StalenessCheck? {
+        // On-disk scan: view directories whose manifest passes the existing safety validation, whose
+        // resolved project root matches, and whose scope set matches the scope rule.
         val viewsDir = env.viewsDir
-        if (!viewsDir.exists() || !viewsDir.isDirectory()) {
+        if (viewsDir.exists() && viewsDir.isDirectory()) {
+            candidates += scanViewManifests(viewsDir, normalizedRoot, scopes)
+        }
+
+        if (candidates.isEmpty()) {
             return StalenessCheck(
                 viewExists = false,
                 fresh = false,
                 age = null,
                 depHash = null,
                 currentDepHash = currentDepHash,
-                dependencyCount = null
+                dependencyCount = null,
             )
         }
 
-        val normalizedRoot = runCatching { projectRoot.toAbsolutePath().normalize().toRealPath().toString() }
-            .getOrNull() ?: return StalenessCheck(viewExists = false, fresh = false, age = null, depHash = null, currentDepHash = currentDepHash, dependencyCount = null)
+        // Collapse candidates sharing a sessionId into one; the on-disk manifest is authoritative on
+        // any divergence, so later (on-disk) entries overwrite earlier (cached) ones.
+        val bySession = LinkedHashMap<String, ViewManifest>()
+        for (manifest in candidates) {
+            bySession[manifest.sessionId] = manifest
+        }
 
-        return findViewByScanning(viewsDir, normalizedRoot, currentDepHash, scopes)
+        // Winner = greatest (parsed Instant timestamp, lexicographically greater sessionId).
+        // Timestamps are compared chronologically, never as raw strings; unparseable timestamps rank
+        // as Instant.EPOCH; sessionIds are unique, so the order is total with exactly one winner.
+        val winner = bySession.values.maxWithOrNull(
+            compareBy<ViewManifest> { parseTimestamp(it.timestamp) }
+                .thenBy { it.sessionId }
+        ) ?: return StalenessCheck(
+            viewExists = false,
+            fresh = false,
+            age = null,
+            depHash = null,
+            currentDepHash = currentDepHash,
+            dependencyCount = null,
+        )
+
+        val age = computeAge(winner.timestamp)
+        return StalenessCheck(
+            viewExists = true,
+            fresh = winner.depHash == currentDepHash,
+            age = age,
+            depHash = winner.depHash,
+            currentDepHash = currentDepHash,
+            dependencyCount = winner.dependencies.size,
+            scopes = winner.scopes,
+            failedDependencies = winner.failedDependencies,
+        )
     }
 
-    private fun findViewByScanning(
+    private fun computeAge(timestamp: String): Duration? =
+        runCatching { Duration.between(Instant.parse(timestamp), Instant.now()) }.getOrNull()
+
+    private fun parseTimestamp(timestamp: String): Instant =
+        runCatching { Instant.parse(timestamp) }.getOrDefault(Instant.EPOCH)
+
+    private fun matchesScopeRule(manifestScopes: Set<String>, requested: Set<String>): Boolean =
+        requested.isEmpty() || manifestScopes == requested
+
+    private fun scanViewManifests(
         viewsDir: Path,
-        normalizedRoot: String,
-        currentDepHash: String,
-        scopes: Set<String> = emptySet(),
-    ): StalenessCheck? {
+        normalizedRoot: Path,
+        scopes: Set<String>,
+    ): List<ViewManifest> {
         val viewDirs = Files.list(viewsDir).use { stream ->
             stream.filter { it.isDirectory() }.toList()
         }
 
-        val candidates = mutableListOf<Pair<String, ViewManifest>>()
+        val candidates = mutableListOf<ViewManifest>()
 
         for (dir in viewDirs) {
             val manifestFile = dir.resolve("manifest.json")
@@ -527,27 +547,15 @@ class SourcesViewService(
                 Path.of(projectRootStr).toAbsolutePath().normalize().toRealPath().toString()
             }.getOrNull() ?: continue
 
-            if (resolved != normalizedRoot) continue
+            if (resolved != normalizedRoot.toString()) continue
 
-            // Scopes filter: match if manifest scopes == requested scopes
-            if (scopes.isEmpty() || manifest.scopes == scopes) {
-                candidates.add(manifest.timestamp to manifest)
+            // Scope rule: exact set equality when scoped, all variants when empty.
+            if (matchesScopeRule(manifest.scopes, scopes)) {
+                candidates += manifest
             }
         }
 
-        // Sort by timestamp descending for determinism; pick the newest
-        val best = candidates.maxByOrNull { it.first } ?: return null
-        val manifest = best.second
-        val age = computeAge(manifest.timestamp)
-        return StalenessCheck(
-            viewExists = true,
-            fresh = manifest.depHash == currentDepHash,
-            age = age,
-            depHash = manifest.depHash,
-            currentDepHash = currentDepHash,
-            dependencyCount = manifest.dependencies.size,
-            failedDependencies = manifest.failedDependencies,
-        )
+        return candidates
     }
 
     /**

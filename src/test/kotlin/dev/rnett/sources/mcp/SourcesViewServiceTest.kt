@@ -6,6 +6,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 
 import org.ossreviewtoolkit.analyzer.Analyzer
@@ -554,6 +555,198 @@ class SourcesViewServiceTest {
         assertFalse(staleness.fresh, "View should be stale since depHash does not match")
         assertEquals(synced.manifest.depHash, staleness.depHash)
         assertEquals("hash-different-from-stored", staleness.currentDepHash)
+    }
+
+    // --- Scope-aware check tests (T2.5) ---
+
+    private fun writeManifest(
+        viewName: String,
+        sessionId: String,
+        timestamp: String,
+        scopes: Set<String>,
+        depHash: String = "hash",
+    ): Path {
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+        val viewDir = viewsDir.resolve(viewName)
+        viewDir.createDirectories()
+        val manifest = ViewManifest(
+            sessionId = sessionId,
+            timestamp = timestamp,
+            projectRoot = tempDir.toAbsolutePath().normalize().toString(),
+            scopes = scopes,
+            depHash = depHash,
+            dependencies = emptyList(),
+        )
+        val manifestJson = Json { prettyPrint = true }.encodeToString(ViewManifest.serializer(), manifest)
+        viewDir.resolve("manifest.json").writeText(manifestJson)
+        return viewDir
+    }
+
+    @Test
+    fun testScopedCheckSelectsIdenticallyScopedViewNotAllScopes() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-scoped"
+
+        writeManifest("all-scopes", "session-all", Instant.now().toString(), emptySet(), "hash-scoped")
+        writeManifest("dev-scoped", "session-dev", Instant.now().toString(), setOf("devDependencies"), "hash-scoped")
+
+        val staleness = service.check(tempDir, scopes = setOf("devDependencies"))
+
+        assertTrue(staleness.viewExists)
+        assertEquals(setOf("devDependencies"), staleness.scopes)
+    }
+
+    @Test
+    fun testOnlyAllScopesViewExistsReturnsNoViewForScopedCheck() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-scoped"
+
+        writeManifest("all-scopes", "session-all", Instant.now().toString(), emptySet(), "hash-scoped")
+
+        val staleness = service.check(tempDir, scopes = setOf("devDependencies"))
+
+        assertFalse(staleness.viewExists)
+        assertEquals(emptySet<String>(), staleness.scopes)
+    }
+
+    @Test
+    fun testScopeSetIdentityIsOrderInsensitiveAndCaseSensitive() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-scope-order"
+
+        writeManifest("view-ab", "session-ab", Instant.now().toString(), setOf("a", "b"), "hash-scope-order")
+
+        val orderInsensitive = service.check(tempDir, scopes = setOf("b", "a"))
+        assertTrue(orderInsensitive.viewExists, "['b','a'] should match a view synced ['a','b']")
+
+        val caseSensitive = service.check(tempDir, scopes = setOf("A", "b"))
+        assertFalse(caseSensitive.viewExists, "['A','b'] should NOT match a view synced ['a','b']")
+    }
+
+    @Test
+    fun testNewerOnDiskGenerationBeatsOlderCachedViewForSameScopeSet() = runTest {
+        setupSyncScenario("newer-disk-scoped")
+        service.sync(tempDir, scopes = setOf("devDependencies"))
+        // Sync populated the cache (and disk) with the "old" generation for these scopes.
+
+        // Add a newer on-disk generation with a different sessionId and same scope set. Its depHash marker
+        // distinguishes it from the cached generation so we can assert it won.
+        writeManifest(
+            viewName = "newer-disk-gen",
+            sessionId = "session-newer",
+            timestamp = Instant.now().toString(),
+            scopes = setOf("devDependencies"),
+            depHash = "hash-newer-disk-scoped-disk",
+        )
+
+        val staleness = service.check(tempDir, scopes = setOf("devDependencies"))
+
+        assertTrue(staleness.viewExists)
+        assertEquals(setOf("devDependencies"), staleness.scopes)
+        // The on-disk generation must not be shadowed by the older cached view.
+        assertEquals("hash-newer-disk-scoped-disk", staleness.depHash)
+    }
+
+    @Test
+    fun testNewerOnDiskGenerationBeatsOlderCachedViewForEmptyScope() = runTest {
+        setupSyncScenario("newer-disk-empty")
+        service.sync(tempDir)
+        // Sync populated the cache (and disk) with the "old" empty-scope generation.
+
+        // Add a newer on-disk generation with a distinct depHash marker and strictly newer timestamp.
+        writeManifest(
+            viewName = "newer-disk-empty-gen",
+            sessionId = "session-newer-empty",
+            timestamp = Instant.now().plusSeconds(3600).toString(),
+            scopes = emptySet(),
+            depHash = "hash-newer-disk-empty-disk",
+        )
+
+        val staleness = service.check(tempDir)
+
+        assertTrue(staleness.viewExists)
+        assertEquals(emptySet<String>(), staleness.scopes)
+        // The newer on-disk generation must win over the older cached view for empty-scope lookups too.
+        assertEquals("hash-newer-disk-empty-disk", staleness.depHash)
+    }
+
+    @Test
+    fun testMultipleSameScopeOnDiskGenerationsGreatestParsedTimestampWins() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-gen"
+
+        writeManifest("gen-old", "session-old", "2026-01-01T00:00:00Z", setOf("compile"), "hash-old")
+        writeManifest("gen-mid", "session-mid", "2026-06-01T00:00:00Z", setOf("compile"), "hash-mid")
+        writeManifest("gen-new", "session-new", "2026-12-01T00:00:00Z", setOf("compile"), "hash-new")
+
+        val staleness = service.check(tempDir, scopes = setOf("compile"))
+
+        assertTrue(staleness.viewExists)
+        // The greatest parsed timestamp (gen-new) wins, identified via its distinct depHash.
+        assertEquals("hash-new", staleness.depHash)
+    }
+
+    @Test
+    fun testEqualTimestampsBreakTieByLexicographicallyGreaterSessionId() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-tie"
+
+        val tieTimestamp = "2026-08-03T00:00:00Z"
+        writeManifest("tie-a", "session-a", tieTimestamp, setOf("compile"), "hash-a")
+        writeManifest("tie-z", "session-z", tieTimestamp, setOf("compile"), "hash-z")
+
+        val first = service.check(tempDir, scopes = setOf("compile"))
+        val second = service.check(tempDir, scopes = setOf("compile"))
+
+        // Identical timestamps: the lexicographically greater sessionId ("session-z") wins, identified via depHash.
+        assertEquals("hash-z", first.depHash)
+        // Repeated checks return the same winner (determinism).
+        assertEquals("hash-z", second.depHash)
+    }
+
+    @Test
+    fun testMixedPrecisionTimestampsCompareChronologically() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-precision"
+
+        // Lexicographically "T00:00:00Z" > "T00:00:00.500Z", but chronologically the .500 view is newer.
+        writeManifest("whole-second", "session-whole", "2026-08-03T00:00:00Z", setOf("compile"), "hash-whole")
+        writeManifest("sub-second", "session-sub", "2026-08-03T00:00:00.500Z", setOf("compile"), "hash-sub")
+
+        val staleness = service.check(tempDir, scopes = setOf("compile"))
+
+        // Chronological comparison must select the .500 view, identified via its distinct depHash.
+        assertEquals("hash-sub", staleness.depHash)
+    }
+
+    @Test
+    fun testCheckDoesNotPopulateCache() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-nocache"
+
+        writeManifest("disk-only", "session-disk", Instant.now().toString(), emptySet(), "hash-nocache")
+
+        val staleness = service.check(tempDir)
+        assertTrue(staleness.viewExists)
+
+        // check() must not have populated the in-memory cache.
+        assertNull(service.getView(tempDir, emptySet()))
+    }
+
+    // --- Cancellation carve-out tests (T2.7) ---
+
+    @Test
+    fun testCheckRethrowsCancellationFromHashComputation() = runTest {
+        every { analyzer.computeDepHash(tempDir) } throws CancellationException("cancelled")
+
+        assertFailsWith<CancellationException> { service.check(tempDir) }
+    }
+
+    @Test
+    fun testCheckReturnsEmptyHashResultOnOrdinaryHashFailure() = runTest {
+        every { analyzer.computeDepHash(tempDir) } throws IOException("io failure")
+
+        val staleness = service.check(tempDir)
+
+        assertFalse(staleness.viewExists)
+        assertFalse(staleness.fresh)
+        assertEquals("", staleness.currentDepHash)
+        assertNull(staleness.depHash)
+        assertNull(staleness.dependencyCount)
     }
 
     @Test

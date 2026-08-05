@@ -15,7 +15,7 @@ The implementation-facing workflow is also documented in `src/main/skills/read-d
 ## Explicit Freshness Workflow
 
 ```
-check_dependencies(projectRoot)
+check_dependencies(projectRoot, scopes?)
     |
     |-- fresh: true --> use the existing view
     |
@@ -26,9 +26,11 @@ check_dependencies(projectRoot)
                     `-- returns viewPath --> inspect with filesystem tools
 ```
 
-### `check_dependencies(projectRoot)`
+### `check_dependencies(projectRoot, scopes?)`
 
-This lightweight read-only check hashes dependency declaration files without downloads or ORT analysis. It returns `viewExists`, `fresh`, `age`, `depHash`, `currentDepHash`, and `dependencyCount`.
+This lightweight read-only check hashes dependency declaration files without downloads or ORT analysis. It returns `viewExists`, `fresh`, `age`, `depHash`, `currentDepHash`, `dependencyCount`, and `scopes`.
+
+The optional `scopes` array selects which synced view is checked by exact, case-sensitive, order-insensitive set equality: only a view synced under exactly that scope-set identity is examined. Omitted or empty `scopes` check the newest view regardless of scope variant. The rendered `scopes` field reflects the matched view's stored scopes sorted and comma-joined, `(all)` for an unscoped view, and `N/A` when no view matched.
 
 ### `sync_dependencies(projectRoot, scopes?, fresh?, redownload?)`
 

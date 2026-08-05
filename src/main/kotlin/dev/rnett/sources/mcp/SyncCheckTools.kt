@@ -3,6 +3,7 @@ package dev.rnett.sources.mcp
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.CancellationException
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.serialization.json.JsonObject
@@ -141,22 +142,26 @@ class SyncCheckTools(
 
         server.addTool(
             name = "check_dependencies",
-            description = "Quickly check whether an existing dependency view is stale or missing. " +
-                "Computes a hash of the project's dependency declaration files and compares against " +
-                "the stored hash in the most recently synced view. Returns 'fresh: true' when the hash " +
-                "matches — meaning the dependency list hasn't changed and the existing view is still valid. " +
-                "Returns 'fresh: false' or 'viewExists: false' when 'sync_dependencies' should be called. " +
-                "This is a lightweight check (no download or ORT analysis). " +
-                "Also returns the view's age, dependency count, and both stored/current hashes.",
+            description = "Lightweight scope-aware staleness check for a project's synced dependency source view. " +
+                "Computes a hash of the project's dependency declaration files and compares it against the stored " +
+                "hash of the view synced under the exact requested scope-set identity (or the newest view when scopes " +
+                "are omitted). Returns 'fresh: true' when the hashes match — the existing view is still valid — and " +
+                "'fresh: false' or 'viewExists: false' when 'sync_dependencies' should be called. An optional 'scopes' " +
+                "array selects which synced view is checked by exact, case-sensitive, order-insensitive set equality; " +
+                "an omitted/empty scopes array checks the newest view regardless of scope variant. This is a lightweight " +
+                "read-only check (no download or ORT analysis, no cache population). Also returns the matched view's " +
+                "age, dependency count, both stored/current hashes, and the 'scopes' field (matched view's scopes, " +
+                "'(all)' for an unscoped view, 'N/A' when no view matched). projectRoot must be a nonblank absolute " +
+                "local path of at most 4096 characters; UNC paths are unsupported.",
             inputSchema = ToolSchema(
                 properties = buildJsonObject {
                     putJsonObject("projectRoot") {
                         put("type", "string")
-                        put("description", "Absolute path to the project root directory")
+                        put("description", "Absolute local path to the project root; UNC paths are not supported")
                     }
                     putJsonObject("scopes") {
                         put("type", "array")
-                        put("description", "Scope names to filter dependencies (OR logic). Omit for all dependencies.")
+                        put("description", "Exact scope-set identity selecting which synced view is checked. Omit or pass an empty array to check the newest view regardless of scope variant.")
                         putJsonObject("items") {
                             put("type", "string")
                         }
@@ -177,10 +182,18 @@ class SyncCheckTools(
                     isError = true
                 )
 
+            val projectRootText = args["projectRoot"]?.jsonPrimitive?.content.orEmpty()
+            if (projectRootText.isBlank()) {
+                return@addTool CallToolResult(
+                    content = listOf(TextContent("Error: 'projectRoot' is required and must not be blank.")),
+                    isError = true
+                )
+            }
+
             val projectRoot: Path
             try {
-                projectRoot = extractProjectRoot(args)
-            } catch (e: IllegalArgumentException) {
+                projectRoot = validateProjectRoot(projectRootText)
+            } catch (e: ProjectRootValidationException) {
                 return@addTool CallToolResult(
                     content = listOf(TextContent("Error: ${e.message}")),
                     isError = true
@@ -200,6 +213,13 @@ class SyncCheckTools(
                     appendLine("depHash: ${stalenessCheck.depHash ?: "N/A"}")
                     appendLine("currentDepHash: ${stalenessCheck.currentDepHash}")
                     appendLine("dependencyCount: ${stalenessCheck.dependencyCount ?: "N/A"}")
+                    appendLine(
+                        "scopes: " + if (!stalenessCheck.viewExists) {
+                            "N/A"
+                        } else {
+                            stalenessCheck.scopes.ifEmpty { setOf("(all)") }.sorted().joinToString(", ")
+                        }
+                    )
                     if (stalenessCheck.failedDependencies.isNotEmpty()) {
                         appendLine()
                         appendLine("failedDependencies:")
@@ -212,6 +232,8 @@ class SyncCheckTools(
                 }
 
                 return@addTool CallToolResult(content = listOf(TextContent(text = output)))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logger.error("check_dependencies failed for $projectRoot", e)
                 return@addTool CallToolResult(

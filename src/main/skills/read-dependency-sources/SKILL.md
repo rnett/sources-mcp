@@ -12,3 +12,14 @@ Despite its read-oriented name, this tool materializes state. With `forceRefresh
 Use `sourcesRoot` (the `SessionView.sourcesDir`, never `baseDir`) as the filesystem root. The result also provides `viewPath`, `sessionId`, `createdAt`, `depHash`, `dependencyCount`, and applied `scopes`. It lists at most 200 dependency coordinates in ordinal lexicographic order; larger results end with `… (+N more; use search tools to locate specific sources)`, and an empty view reports `No dependency sources available.`.
 
 Search/index is unavailable in this server. Search the returned junction/symlink tree with filesystem tools that follow links, such as `rg --follow`, `fd --follow`, or a source-reading tool configured to follow links.
+
+## Scoped Freshness Check
+
+Before consuming sources, call `check_dependencies` with the same `projectRoot` (and the same `scopes` if you plan to use a scoped view) to determine whether the view is already fresh. `check_dependencies(projectRoot, scopes?)` is a lightweight read-only check: it hashes the project's dependency declaration files and reads view manifests — no downloads, no ORT analysis.
+
+- Omitted or empty `scopes` check the newest view regardless of scope variant.
+- A non-empty `scopes` array selects the view synced under exactly that scope-set identity (case-sensitive, order-insensitive set equality). A view synced under any other scope selection — including the all-scopes view — is not considered, so check with the same scope set you intend to read.
+- `fresh: true` (and `viewExists: true`) means the existing view is still valid; call `sync_dependencies` (or `read_dependency_sources`) only when `fresh: false` or `viewExists: false`.
+- The result's `scopes` field reports the matched view's stored scopes (`(all)` for an unscoped view, `N/A` when no view matched).
+
+This pairs with the explicit sync point: check first, then sync only when the view is missing or stale.
