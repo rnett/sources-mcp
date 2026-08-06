@@ -17,25 +17,30 @@ import java.nio.file.Path
  */
 internal fun validateProjectRoot(content: String): Path {
     if (content.length > 4096) {
-        throw ProjectRootValidationException("projectRoot exceeds 4096 characters")
+        throw ProjectRootValidationException.TooLong()
     }
 
     val path = try {
         Path.of(content)
     } catch (_: InvalidPathException) {
-        throw ProjectRootValidationException("projectRoot must be an absolute path")
+        throw ProjectRootValidationException.NotAbsolute()
     }
     val isUnc = content.startsWith("\\\\") || content.startsWith("//") ||
         path.root?.toString()?.let { it.startsWith("\\\\") || it.startsWith("//") } == true
 
     if (!path.isAbsolute && !isUnc) {
-        throw ProjectRootValidationException("projectRoot must be an absolute path")
+        throw ProjectRootValidationException.NotAbsolute()
     }
     if (isUnc) {
-        throw ProjectRootValidationException("projectRoot must be a local path (UNC paths are not supported)")
+        throw ProjectRootValidationException.UncUnsupported()
     }
     return path.normalize()
 }
 
 /** Thrown by [validateProjectRoot] for the exact ordered validation contract. */
-internal class ProjectRootValidationException(message: String) : IllegalArgumentException(message)
+internal sealed class ProjectRootValidationException(message: String) : IllegalArgumentException(message) {
+    class TooLong : ProjectRootValidationException("projectRoot exceeds 4096 characters")
+    class NotAbsolute : ProjectRootValidationException("projectRoot must be an absolute path")
+    class UncUnsupported :
+        ProjectRootValidationException("projectRoot must be a local path (UNC paths are not supported)")
+}

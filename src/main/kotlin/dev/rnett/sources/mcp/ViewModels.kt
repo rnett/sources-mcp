@@ -16,6 +16,18 @@ enum class SyncMode {
     FULL_REFRESH,
 }
 
+enum class DependencyFailureReason {
+    NO_SOURCE_AVAILABLE,
+    DOWNLOAD_FAILED,
+    INTERNAL,
+}
+
+@Serializable
+data class FailedDependency(
+    val id: String,
+    val reason: DependencyFailureReason,
+)
+
 @Serializable
 data class ViewManifest(
     val sessionId: String,
@@ -24,7 +36,7 @@ data class ViewManifest(
     val scopes: Set<String>,
     val depHash: String,
     val dependencies: List<ViewDependency>,
-    val failedDependencies: List<String> = emptyList(),
+    val failedDependencies: List<FailedDependency> = emptyList(),
 )
 
 @Serializable
@@ -72,6 +84,5 @@ data class StalenessCheck(
     val currentDepHash: String,
     val dependencyCount: Int?,
     val scopes: Set<String> = emptySet(),
-    val error: String? = null,
-    val failedDependencies: List<String> = emptyList(),
+    val failedDependencies: List<FailedDependency> = emptyList(),
 )

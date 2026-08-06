@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 
 import org.ossreviewtoolkit.analyzer.Analyzer
+import org.ossreviewtoolkit.downloader.DownloadException
 import org.ossreviewtoolkit.model.config.AnalyzerConfiguration
 import kotlin.test.assertNull
 import org.junit.jupiter.api.BeforeEach
@@ -1221,13 +1222,34 @@ class SourcesViewServiceTest {
             casGcBarrierTimeout = 0.milliseconds,
         )
 
-        val failure = assertFailsWith<IOException> { service.sync(tempDir) }
+        val failure = assertFailsWith<ServerBusyException> { service.sync(tempDir) }
         assertEquals(
             "Server is busy preparing dependency sources for another operation; retry shortly.",
             failure.message,
         )
         assertNull(failure.cause)
         assertFalse(failure.message.orEmpty().contains(tempDir.toString()))
+    }
+
+    @Test
+    fun materializeFailureIsRecordedAndDoesNotAbortTheSync() = runTest {
+        val (pkg, _) = setupSyncScenario("materialize-failure")
+        val casPath = env.casDir.resolve("materialize-cas").also { it.createDirectories() }
+        casPath.resolve("Source.kt").writeText("source")
+        coEvery { downloader.downloadSources(pkg, forceRedownload = any()) } coAnswers {
+            val viewDir = Files.list(env.viewsDir).use { views -> views.findFirst().orElseThrow() }
+            val namespaceDir = viewDir.resolve("sources/Maven/com.example").also { it.createDirectories() }
+            namespaceDir.resolve("materialize-failure").writeText("blocks dependency directory")
+            casPath
+        }
+
+        val view = service.sync(tempDir)
+
+        assertTrue(view.manifest.dependencies.isEmpty())
+        assertEquals(
+            listOf(FailedDependency(pkg.id.toCoordinates(), DependencyFailureReason.INTERNAL)),
+            view.manifest.failedDependencies,
+        )
     }
 
     @Test
@@ -1241,5 +1263,94 @@ class SourcesViewServiceTest {
         val barrier = FileLockManager.tryAcquireOrNull(env.casGcBarrierLockFile)
         assertTrue(barrier != null, "barrier must be released after a CAS-phase failure")
         barrier.release()
+    }
+
+    @Test
+    fun downloadStageRecordsTypedReasonsForNoSourceAndDownloadFailures() = runTest {
+        val okPkg = makePkg(makePkgId("ok-typed"))
+        val noSourcePkg = makePkg(makePkgId("no-source-lib"))
+        val failedPkg = makePkg(makePkgId("failed-lib"))
+        val mockMf = mockk<Analyzer.ManagedFileInfo>()
+        every { mockMf.managedFiles } returns emptyMap()
+        val result = makeAnalyzerResult(
+            okPkg to setOf("compile"),
+            noSourcePkg to setOf("compile"),
+            failedPkg to setOf("compile"),
+        )
+        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.computeDepHash(tempDir, any()) } returns "hash-typed-reasons"
+
+        val casDir = env.casDir.resolve("typed-ok-hash").also { it.createDirectories() }
+        casDir.resolve("File.kt").writeText("ok")
+        coEvery { downloader.downloadSources(okPkg, forceRedownload = any()) } returns casDir
+        coEvery { downloader.downloadSources(noSourcePkg, forceRedownload = any()) } throws
+            NoSourceAvailableException(DownloadException("Download failed for '${noSourcePkg.id.toCoordinates()}'."))
+        coEvery { downloader.downloadSources(failedPkg, forceRedownload = any()) } throws
+            DownloadFailedException(DownloadException("Download failed for '${failedPkg.id.toCoordinates()}'."))
+
+        val view = service.sync(tempDir)
+
+        assertEquals(listOf(okPkg.id.toCoordinates()), view.manifest.dependencies.map { it.id })
+        assertEquals(
+            listOf(
+                FailedDependency(noSourcePkg.id.toCoordinates(), DependencyFailureReason.NO_SOURCE_AVAILABLE),
+                FailedDependency(failedPkg.id.toCoordinates(), DependencyFailureReason.DOWNLOAD_FAILED),
+            ),
+            view.manifest.failedDependencies,
+        )
+    }
+
+    @Test
+    fun checkPassesWinningManifestFailedDependenciesThrough() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-with-failures"
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+        val viewDir = viewsDir.resolve("with-failures-view")
+        viewDir.createDirectories()
+        val failures = listOf(
+            FailedDependency("Maven:g:a:1", DependencyFailureReason.NO_SOURCE_AVAILABLE),
+            FailedDependency("Maven:g:b:1", DependencyFailureReason.DOWNLOAD_FAILED),
+        )
+        val manifest = ViewManifest(
+            sessionId = "with-failures-session",
+            timestamp = Instant.now().toString(),
+            projectRoot = tempDir.toAbsolutePath().normalize().toString(),
+            scopes = emptySet(),
+            depHash = "hash-with-failures",
+            dependencies = emptyList(),
+            failedDependencies = failures,
+        )
+        viewDir.resolve("manifest.json").writeText(
+            Json { prettyPrint = true }.encodeToString(ViewManifest.serializer(), manifest),
+        )
+
+        val staleness = service.check(tempDir)
+
+        assertTrue(staleness.viewExists)
+        assertTrue(staleness.fresh)
+        assertEquals(failures, staleness.failedDependencies)
+    }
+
+    @Test
+    fun metadataOnlyPackageMaterializesEmptySourceDirAndIsNotFailed() = runTest {
+        val pkg = makePkg(makePkgId("metadata-only-lib"))
+        val mockMf = mockk<Analyzer.ManagedFileInfo>()
+        every { mockMf.managedFiles } returns emptyMap()
+        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns
+            AnalyzeResult(makeAnalyzerResult(pkg to setOf("compile")), mockMf)
+        every { analyzer.computeDepHash(tempDir, any()) } returns "hash-metadata-only"
+
+        // A metadata-only package produces an empty source directory instead of a download failure.
+        val casDir = env.casDir.resolve("metadata-only-hash").also { it.createDirectories() }
+        coEvery { downloader.downloadSources(pkg, forceRedownload = any()) } returns casDir
+
+        val view = service.sync(tempDir)
+
+        assertEquals(listOf(pkg.id.toCoordinates()), view.manifest.dependencies.map { it.id })
+        assertTrue(view.manifest.failedDependencies.isEmpty())
+        val linkDir = view.sourcesDir.resolve("Maven/com.example/metadata-only-lib/1.0.0")
+        assertTrue(linkDir.isDirectory(), "an empty source directory must still be linked into the view")
+        assertEquals(0L, Files.list(linkDir).use { it.count() })
     }
 }

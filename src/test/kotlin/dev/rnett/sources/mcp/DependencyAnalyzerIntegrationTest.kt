@@ -169,10 +169,10 @@ class DependencyAnalyzerIntegrationTest {
             }
         }
 
-        val exception = assertFailsWith<RuntimeException> {
+        val exception = assertFailsWith<ProjectAnalysisFailedException> {
             analyzer.analyzeDependencies(rootDir)
         }
-        assertTrue(exception.message!!.contains("package-lock.json"), "Error should mention package-lock.json")
+        assertTrue(exception.message == "Dependency analysis failed.")
     }
 
     @Test

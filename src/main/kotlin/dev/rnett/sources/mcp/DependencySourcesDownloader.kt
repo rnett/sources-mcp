@@ -6,6 +6,7 @@ import dev.rnett.sources.mcp.normalization.ProvenanceKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.ossreviewtoolkit.downloader.DownloadException
 import org.ossreviewtoolkit.downloader.Downloader
 import org.ossreviewtoolkit.model.Hash
 import org.ossreviewtoolkit.model.Identifier
@@ -186,7 +187,14 @@ class DependencySourcesDownloader(
 
     private fun performDownload(pkg: Package, tempDir: Path): Provenance {
         logger.info("Downloading sources for ${pkg.id.toCoordinates()}")
-        return downloader.download(pkg, tempDir.toFile())
+        return try {
+            downloader.download(pkg, tempDir.toFile())
+        } catch (exception: DownloadException) {
+            if (classifyDownloadException(exception) == DependencyFailureReason.NO_SOURCE_AVAILABLE) {
+                throw NoSourceAvailableException(exception)
+            }
+            throw DownloadFailedException(exception)
+        }
     }
 
     internal fun getCasKey(pkg: Package): String {
@@ -212,5 +220,35 @@ class DependencySourcesDownloader(
         }
 
         return "purl-" + sanitizeKeyComponent(pkg.id.toPurl())
+    }
+}
+
+internal class NoSourceAvailableException(cause: DownloadException) :
+    Exception(cause.message, cause)
+
+internal class DownloadFailedException(cause: DownloadException) :
+    Exception(cause.message, cause)
+
+internal fun classifyDownloadException(exception: DownloadException): DependencyFailureReason {
+    val suppressedMessages = buildList {
+        fun collect(current: Throwable) {
+            current.suppressed.forEach { suppressed ->
+                suppressed.message?.let(::add)
+                collect(suppressed)
+            }
+        }
+        collect(exception)
+    }
+    val noSourcePrefixes = listOf(
+        "No VCS URL provided for ",
+        "No source artifact URL provided",
+    )
+    return if (suppressedMessages.isNotEmpty() && suppressedMessages.all { message ->
+            noSourcePrefixes.any(message::startsWith)
+        }
+    ) {
+        DependencyFailureReason.NO_SOURCE_AVAILABLE
+    } else {
+        DependencyFailureReason.DOWNLOAD_FAILED
     }
 }

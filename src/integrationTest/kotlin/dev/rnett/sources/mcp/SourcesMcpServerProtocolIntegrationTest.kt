@@ -3,12 +3,15 @@ package dev.rnett.sources.mcp
 import io.modelcontextprotocol.kotlin.sdk.ExperimentalMcpApi
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.testing.ChannelTransport
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -136,6 +139,10 @@ class SourcesMcpServerProtocolIntegrationTest {
             assertEquals("N/A", fields["depHash"])
             assertEquals("N/A", fields["dependencyCount"])
             assertEquals("N/A", fields["scopes"])
+            assertEquals(
+                "Hint: No view synced for scopes [devDependencies]; call sync_dependencies with the same scopes first.",
+                markdown.lineSequence().last { it.isNotEmpty() },
+            )
         } finally {
             fixture.close()
         }
@@ -220,7 +227,15 @@ class SourcesMcpServerProtocolIntegrationTest {
             val markdown = result.markdown()
 
             assertTrue(result.isError == true)
-            assertEquals("Error: projectRoot does not exist", markdown)
+            assertEquals(
+                "Error: projectRoot does not exist\n" +
+                    "Hint: Check that the path exists on the machine running the server and points at the project root.",
+                markdown,
+            )
+            assertEquals(
+                "PROJECT_ROOT_NOT_FOUND",
+                result.structuredContent?.get("errorCode")?.jsonPrimitive?.content,
+            )
             assertFalse(markdown.contains(missingRoot.toString()))
         } finally {
             fixture.close()
@@ -240,7 +255,16 @@ class SourcesMcpServerProtocolIntegrationTest {
             )
 
             assertTrue(result.isError == true)
-            assertEquals("Error: projectRoot contains no supported projects", result.markdown())
+            assertEquals(
+                "Error: projectRoot contains no supported projects\n" +
+                    "Hint: Ensure the directory contains a supported dependency manifest (e.g. build.gradle(.kts), " +
+                    "pom.xml, package-lock.json, Cargo.lock) and retry.",
+                result.markdown(),
+            )
+            assertEquals(
+                "PROJECT_ROOT_NO_SUPPORTED_PROJECTS",
+                result.structuredContent?.get("errorCode")?.jsonPrimitive?.content,
+            )
         } finally {
             fixture.close()
         }
@@ -258,7 +282,16 @@ class SourcesMcpServerProtocolIntegrationTest {
             )
 
             assertTrue(result.isError == true)
-            assertEquals("Error: projectRoot must be an absolute path", result.markdown())
+            assertEquals(
+                "Error: projectRoot must be an absolute path\n" +
+                    "Hint: Pass an absolute path for 'projectRoot', starting with '/' on Unix or a drive letter such " +
+                    "as 'C:' on Windows, then retry.",
+                result.markdown(),
+            )
+            assertEquals(
+                "PROJECT_ROOT_NOT_ABSOLUTE",
+                result.structuredContent?.get("errorCode")?.jsonPrimitive?.content,
+            )
         } finally {
             fixture.close()
         }
@@ -294,19 +327,107 @@ class SourcesMcpServerProtocolIntegrationTest {
     }
 
     @Test
-    fun missingProjectRootReturnsErrorResult() = runTest(timeout = 2.minutes) {
+    fun structuredErrorContentRoundTripsForEveryTool() = runTest(timeout = 2.minutes) {
         val fixture = McpServerFixture(SourcesMcpServer(env))
         try {
             fixture.connect()
 
-            val result = fixture.client.callTool("check_dependencies", emptyMap())
+            listOf("sync_dependencies", "check_dependencies", "read_dependency_sources").forEach { toolName ->
+                val result = fixture.client.callTool(
+                    name = toolName,
+                    arguments = mapOf("projectRoot" to "relative-project"),
+                )
 
-            assertTrue(result.isError == true)
+                assertTrue(result.isError == true)
+                assertEquals(
+                    "Error: projectRoot must be an absolute path\n" +
+                        "Hint: Pass an absolute path for 'projectRoot', starting with '/' on Unix or a drive letter " +
+                        "such as 'C:' on Windows, then retry.",
+                    result.markdown(),
+                )
+                assertEquals("error", result.structuredContent?.get("status")?.jsonPrimitive?.content)
+                assertEquals(
+                    "PROJECT_ROOT_NOT_ABSOLUTE",
+                    result.structuredContent?.get("errorCode")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "projectRoot must be an absolute path",
+                    result.structuredContent?.get("message")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "Pass an absolute path for 'projectRoot', starting with '/' on Unix or a drive letter such " +
+                        "as 'C:' on Windows, then retry.",
+                    result.structuredContent?.get("hint")?.jsonPrimitive?.content,
+                )
+            }
         } finally {
             fixture.close()
         }
     }
 
+    @Test
+    fun missingProjectRootReturnsBlankErrorWithStructuredPayloadForEveryTool() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            listOf("sync_dependencies", "check_dependencies", "read_dependency_sources").forEach { toolName ->
+                val result = fixture.client.callTool(name = toolName, arguments = emptyMap())
+
+                assertTrue(result.isError == true)
+                assertEquals(
+                    "Error: 'projectRoot' is required and must not be blank.\n" +
+                        "Hint: Pass 'projectRoot' as a nonblank string containing an absolute local path.",
+                    result.markdown(),
+                )
+                assertEquals("error", result.structuredContent?.get("status")?.jsonPrimitive?.content)
+                assertEquals(
+                    "PROJECT_ROOT_BLANK",
+                    result.structuredContent?.get("errorCode")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "'projectRoot' is required and must not be blank.",
+                    result.structuredContent?.get("message")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "Pass 'projectRoot' as a nonblank string containing an absolute local path.",
+                    result.structuredContent?.get("hint")?.jsonPrimitive?.content,
+                )
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun noArgumentsObjectReturnsNoArgumentsErrorWithStructuredPayloadForEveryTool() = runTest(timeout = 2.minutes) {
+        val fixture = McpServerFixture(SourcesMcpServer(env))
+        try {
+            fixture.connect()
+
+            listOf("sync_dependencies", "check_dependencies", "read_dependency_sources").forEach { toolName ->
+                val result = fixture.client.callTool(
+                    CallToolRequest(CallToolRequestParams(name = toolName, arguments = null)),
+                )
+
+                assertTrue(result.isError == true)
+                assertEquals(
+                    "Error: No arguments provided.\n" +
+                        "Hint: Call the tool again with a JSON arguments object that includes 'projectRoot'.",
+                    result.markdown(),
+                )
+                assertEquals("error", result.structuredContent?.get("status")?.jsonPrimitive?.content)
+                assertEquals("NO_ARGUMENTS", result.structuredContent?.get("errorCode")?.jsonPrimitive?.content)
+                assertEquals("No arguments provided.", result.structuredContent?.get("message")?.jsonPrimitive?.content)
+                assertEquals(
+                    "Call the tool again with a JSON arguments object that includes 'projectRoot'.",
+                    result.structuredContent?.get("hint")?.jsonPrimitive?.content,
+                )
+            }
+        } finally {
+            fixture.close()
+        }
+    }
     @Test
     fun stopBeforeConnectionIsSafe() = runTest(timeout = 2.minutes) {
         SourcesMcpServer(env).stop()

@@ -23,7 +23,13 @@ data class AnalyzeResult(val result: AnalyzerResult, val managedFiles: Analyzer.
  * Reports a project-root precondition failure using an exact, path-free message.
  * Full project paths are retained only in server-side logs.
  */
-internal class ProjectAnalysisException(message: String) : IllegalArgumentException(message)
+internal sealed class ProjectAnalysisException(message: String) : IllegalArgumentException(message) {
+    class RootNotFound : ProjectAnalysisException("projectRoot does not exist")
+    class RootNotDirectory : ProjectAnalysisException("projectRoot is not a directory")
+    class NoSupportedProjects : ProjectAnalysisException("projectRoot contains no supported projects")
+}
+
+class ProjectAnalysisFailedException : IllegalStateException("Dependency analysis failed.")
 
 /**
  * Coordination callbacks for deterministic managed-files cache tests.
@@ -72,11 +78,11 @@ class DependencyAnalyzer(
     ): AnalyzeResult {
         if (!projectRoot.exists()) {
             logger.warn("Dependency analysis rejected non-existent project root: {}", projectRoot)
-            throw ProjectAnalysisException("projectRoot does not exist")
+            throw ProjectAnalysisException.RootNotFound()
         }
         if (!projectRoot.isDirectory()) {
             logger.warn("Dependency analysis rejected non-directory project root: {}", projectRoot)
-            throw ProjectAnalysisException("projectRoot is not a directory")
+            throw ProjectAnalysisException.RootNotDirectory()
         }
 
         var analyzerConfig = AnalyzerConfiguration()
@@ -90,7 +96,7 @@ class DependencyAnalyzer(
 
         if (managedFiles.managedFiles.isEmpty()) {
             logger.warn("Dependency analysis found no supported projects under project root: {}", projectRoot)
-            throw ProjectAnalysisException("projectRoot contains no supported projects")
+            throw ProjectAnalysisException.NoSupportedProjects()
         }
 
         if (!force) {
@@ -108,7 +114,8 @@ class DependencyAnalyzer(
             val errorDetails = issues.entries.joinToString("\n") { (id, projectIssues) ->
                 "Project ${id.toCoordinates()}:\n  ${projectIssues.joinToString("\n  ") { it.message }}"
             }
-            throw RuntimeException("Dependency analysis failed with the following issues:\n$errorDetails")
+            logger.error("Dependency analysis failed with the following issues:\n{}", errorDetails)
+            throw ProjectAnalysisFailedException()
         }
 
         return AnalyzeResult(cacheService.saveResult(managedFiles, ortResult), managedFiles)

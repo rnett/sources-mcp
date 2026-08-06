@@ -6,6 +6,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.Test
@@ -93,18 +94,52 @@ class ReadSourcesToolsTest {
     }
 
     @Test
+    fun missingArgumentsAndBlankProjectRootAreDisjoint() = runTest {
+        val noArguments = tools.execute(null)
+        val blank = tools.execute(buildJsonObject { put("projectRoot", " ") })
+
+        assertEquals(ErrorCodes.NO_ARGUMENTS, noArguments.structuredContent?.get("errorCode")?.jsonPrimitive?.content)
+        assertEquals(ErrorCodes.PROJECT_ROOT_BLANK, blank.structuredContent?.get("errorCode")?.jsonPrimitive?.content)
+        coVerify(exactly = 0) { viewService.sync(any(), any(), any()) }
+    }
+
+    @Test
+    fun partialFailuresRenderAllReasonsWithoutBecomingAnError() = runTest {
+        val failures = DependencyFailureReason.entries.map { reason ->
+            FailedDependency("Maven:g:${reason.name}:1", reason)
+        }
+        coEvery { viewService.sync(any(), any(), any()) } returns sessionView(emptyList(), failedDependencies = failures)
+
+        val result = tools.execute(arguments())
+
+        assertFalse(result.isError == true)
+        failures.forEach { failure ->
+            assertContains(result.markdown(), "- ${failure.id} — ${dependencyFailureReasonPhrase(failure.reason)}")
+        }
+        assertEquals("success", result.structuredContent?.get("status")?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun orderedProjectRootValidationRejectsBeforeServiceInvocation() = runTest {
         val cases = listOf(
-            "x".repeat(4097) to "projectRoot exceeds 4096 characters",
-            "relative/project" to "projectRoot must be an absolute path",
-            "\\\\server\\share" to "projectRoot must be a local path (UNC paths are not supported)",
-            "//server/share" to "projectRoot must be a local path (UNC paths are not supported)",
+            Triple("x".repeat(4097), "projectRoot exceeds 4096 characters", ErrorCodes.PROJECT_ROOT_TOO_LONG),
+            Triple("relative/project", "projectRoot must be an absolute path", ErrorCodes.PROJECT_ROOT_NOT_ABSOLUTE),
+            Triple(
+                "\\\\server\\share",
+                "projectRoot must be a local path (UNC paths are not supported)",
+                ErrorCodes.PROJECT_ROOT_UNC_UNSUPPORTED,
+            ),
+            Triple(
+                "//server/share",
+                "projectRoot must be a local path (UNC paths are not supported)",
+                ErrorCodes.PROJECT_ROOT_UNC_UNSUPPORTED,
+            ),
         )
 
-        cases.forEach { (projectRoot, expected) ->
+        cases.forEach { (projectRoot, message, code) ->
             val result = tools.execute(buildJsonObject { put("projectRoot", projectRoot) })
             assertTrue(result.isError == true)
-            assertEquals(expected, result.markdown())
+            assertEquals("Error: $message\nHint: ${ERROR_HINTS.getValue(code)}", result.markdown())
             assertFalse(result.markdown().contains(projectRoot), "validation must not disclose the rejected path")
         }
         coVerify(exactly = 0) { viewService.sync(any(), any(), any()) }
@@ -130,7 +165,8 @@ class ReadSourcesToolsTest {
         val failure = tools.execute(arguments())
 
         assertTrue(failure.isError == true)
-        assertContains(failure.markdown(), "Check server logs")
+        assertContains(failure.markdown(), "Error: Unable to prepare dependency sources.")
+        assertContains(failure.markdown(), "Hint: ${ERROR_HINTS.getValue(ErrorCodes.INTERNAL_ERROR)}")
         assertFalse(failure.markdown().contains(secretPath))
 
         coEvery { viewService.sync(any(), any(), any()) } throws CancellationException("cancelled")
@@ -143,7 +179,11 @@ class ReadSourcesToolsTest {
         assertEquals(true, READ_SOURCES_TOOL_ANNOTATIONS.destructiveHint)
         assertEquals(false, READ_SOURCES_TOOL_ANNOTATIONS.idempotentHint)
         assertEquals(true, READ_SOURCES_TOOL_ANNOTATIONS.openWorldHint)
-        listOf("cache miss", "ORT analysis", "downloads sources to CAS", "session-view directories", "updates caches", "FULL_REFRESH", "re-analysis", "re-download", "new view generation").forEach {
+        listOf(
+            "cache miss", "ORT analysis", "downloads sources to CAS", "session-view directories", "updates caches",
+            "FULL_REFRESH", "re-analysis", "re-download", "new view generation", "failedDependencies", "Error/Hint",
+            "errorCode", "metadata-only packages",
+        ).forEach {
             assertContains(READ_SOURCES_TOOL_DESCRIPTION, it)
         }
 
@@ -152,7 +192,10 @@ class ReadSourcesToolsTest {
         assertFalse(source.contains("ProcessBuilder"))
         val skillPath = Path.of("src/main/skills/read-dependency-sources/SKILL.md")
         val skill = skillPath.readText()
-        listOf("readOnlyHint=false", "destructiveHint=true", "idempotentHint=false", "openWorldHint=true", "ORT analysis", "downloads sources to CAS", "FULL_REFRESH").forEach {
+        listOf(
+            "readOnlyHint=false", "destructiveHint=true", "idempotentHint=false", "openWorldHint=true", "ORT analysis",
+            "downloads sources to CAS", "FULL_REFRESH", "failedDependencies", "errorCode", "Metadata-only packages",
+        ).forEach {
             assertContains(skill, it)
         }
         assertContains(Path.of("docs/tools/two-tool-workflow.md").readText(), skillPath.toString().replace('\\', '/'))
@@ -174,6 +217,7 @@ class ReadSourcesToolsTest {
     private fun sessionView(
         coordinates: List<String>,
         scopes: Set<String> = emptySet(),
+        failedDependencies: List<FailedDependency> = emptyList(),
     ): SessionView {
         val baseDir = tempDir.resolve("view")
         return SessionView(
@@ -196,6 +240,7 @@ class ReadSourcesToolsTest {
                         version = "1.0",
                     )
                 },
+                failedDependencies = failedDependencies,
             ),
         )
     }

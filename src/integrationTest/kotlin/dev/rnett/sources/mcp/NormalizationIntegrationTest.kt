@@ -12,6 +12,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -204,8 +205,7 @@ class NormalizationIntegrationTest {
 
     // ---------------------------------------------------------------------
     // Task 5.5: Go module integration test
-    // NOTE: Go analysis fails due to missing 'go' binary in this environment.
-    // We verify that the analysis failure is handled gracefully.
+    // The environment-specific ORT issue is logged server-side; clients receive a fixed typed failure.
     // ---------------------------------------------------------------------
 
     @Test
@@ -214,20 +214,15 @@ class NormalizationIntegrationTest {
         projectDir.createDirectories()
         writeGoProject(projectDir, "github.com/example/test", "github.com/pkg/errors v0.9.1")
 
-        // Go analysis fails because 'go' binary is not available
-        val exception = assertFailsWith<RuntimeException> {
+        val exception = assertFailsWith<ProjectAnalysisFailedException> {
             analyzer.analyzeDependencies(projectDir)
         }
-        assertTrue(exception.message!!.lowercase().contains("go") ||
-                exception.message!!.lowercase().contains("process") ||
-                exception.message!!.lowercase().contains("executable"),
-            "Failure should mention go binary/process issue: ${exception.message}")
+        assertEquals("Dependency analysis failed.", exception.message)
     }
 
     // ---------------------------------------------------------------------
     // Task 5.6: Python sdist integration test
-    // NOTE: Python analysis fails due to missing 'python-inspector' in this environment.
-    // We verify that the analysis failure is handled gracefully.
+    // The environment-specific ORT issue is logged server-side; clients receive a fixed typed failure.
     // ---------------------------------------------------------------------
 
     @Test
@@ -236,16 +231,10 @@ class NormalizationIntegrationTest {
         projectDir.createDirectories()
         writePipProject(projectDir, "requests==2.31.0")
 
-        // Python analysis fails because python-inspector is not available
-        val exception = assertFailsWith<RuntimeException> {
+        val exception = assertFailsWith<ProjectAnalysisFailedException> {
             analyzer.analyzeDependencies(projectDir)
         }
-        assertTrue(exception.message!!.lowercase().contains("python") ||
-                exception.message!!.lowercase().contains("pip") ||
-                exception.message!!.lowercase().contains("inspector") ||
-                exception.message!!.lowercase().contains("process") ||
-                exception.message!!.lowercase().contains("executable"),
-            "Failure should mention python/pip-inspector issue: ${exception.message}")
+        assertEquals("Dependency analysis failed.", exception.message)
     }
 
     // ---------------------------------------------------------------------

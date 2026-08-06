@@ -5,7 +5,7 @@
 > This roadmap identifies the remaining work to complete a v1 of the sources-mcp MCP server,
 > organized into phases.
 >
-> **Status**: ✓ Phases 0, 1, 2a, and 2b complete; Phases 3–6 future
+> **Status**: ✓ Phases 0, 1, 2a, and 2b complete; Phase 3 mostly complete (`read_sources` and scope-aware `check_dependencies` done, `search_sources` deferred); Phase 4 mostly complete (CAS cleanup, error sanitization, improved diagnostics done, cache boundedness remaining); Phases 5–6 future
 >
 
 ---
@@ -221,6 +221,6 @@ dependencies on Phase 0 for correct compilation of integration tests.
 
 ## Recommended Next OpenSpec Proposal
 
-**Phases 0, 1, 2a, and 2b are complete.**
+**Phases 0, 1, 2a, 2b, and most of Phases 3–4 are complete.** Phase 3 items 1 and 3 (`read_sources`, scope-aware `check_dependencies`) and Phase 4 items 2–4 (background CAS cleanup, error message sanitization, improved diagnostic output) are done; Phase 4 item 1 (cache boundedness) and Phases 5–6 remain.
 
-The next proposal is Phase 3 item 3: **Scope-aware `check_dependencies` with `scopes` param**, for which an OpenSpec proposal already exists at `openspec/changes/2026-08-03-scope-aware-check-dependencies/`. Note that server-side search (`search_sources`) has been deferred as search remains agent-side.
+The next proposal is Phase 4 item 1: **Cache boundedness** — bound all `ConcurrentHashMap` caches keyed by user-provided inputs (project roots, scopes) with a maximum size or TTL-based eviction (Invariant #30). A Phase 5 item such as wiring the `updateToolsList` Gradle task for `docs/tools/*.md` auto-generation would also be a strong candidate. Note that server-side search (`search_sources`) has been deferred as search remains agent-side.

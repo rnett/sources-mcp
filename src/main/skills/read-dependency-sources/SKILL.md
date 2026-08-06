@@ -9,7 +9,9 @@ Call `read_dependency_sources` with a nonblank absolute local `projectRoot` of a
 
 Despite its read-oriented name, this tool materializes state. With `forceRefresh=false`, `CACHED` reuses a valid view when possible, but a cache miss runs ORT analysis, downloads sources to CAS, creates session-view directories, and updates caches. With `forceRefresh=true`, `FULL_REFRESH` forces re-analysis, re-download, and a new view generation. The registered annotations are exactly `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`, and `openWorldHint=true`.
 
-Use `sourcesRoot` (the `SessionView.sourcesDir`, never `baseDir`) as the filesystem root. The result also provides `viewPath`, `sessionId`, `createdAt`, `depHash`, `dependencyCount`, and applied `scopes`. It lists at most 200 dependency coordinates in ordinal lexicographic order; larger results end with `… (+N more; use search tools to locate specific sources)`, and an empty view reports `No dependency sources available.`.
+Use `sourcesRoot` (the `SessionView.sourcesDir`, never `baseDir`) as the filesystem root. The result also provides `viewPath`, `sessionId`, `createdAt`, `depHash`, `dependencyCount`, and applied `scopes`. It lists at most 200 dependency coordinates in ordinal lexicographic order; larger results end with `… (+N more; use search tools to locate specific sources)`, and an empty view reports `No dependency sources available.`. Partial per-dependency failures keep the call successful and appear under `failedDependencies:` as `- <coordinate> — <reason phrase>`; reasons are `no source available`, `download failed`, or `internal error`. Metadata-only packages are silent successes with empty source directories and never appear in `failedDependencies`.
+
+Every tool error has exactly two text lines, `Error: <message>` and `Hint: <recovery hint>`, plus machine-readable `structuredContent` containing `status: "error"`, `errorCode`, `message`, and `hint`. Do not parse messages to identify the failure; use `errorCode`. Successful sync/read results expose `status: "success"` and structured `failedDependencies` entries.
 
 Search/index is unavailable in this server. Search the returned junction/symlink tree with filesystem tools that follow links, such as `rg --follow`, `fd --follow`, or a source-reading tool configured to follow links.
 
@@ -21,5 +23,7 @@ Before consuming sources, call `check_dependencies` with the same `projectRoot` 
 - A non-empty `scopes` array selects the view synced under exactly that scope-set identity (case-sensitive, order-insensitive set equality). A view synced under any other scope selection — including the all-scopes view — is not considered, so check with the same scope set you intend to read.
 - `fresh: true` (and `viewExists: true`) means the existing view is still valid; call `sync_dependencies` (or `read_dependency_sources`) only when `fresh: false` or `viewExists: false`.
 - The result's `scopes` field reports the matched view's stored scopes (`(all)` for an unscoped view, `N/A` when no view matched).
+- Failed dependencies are rendered with the same reason phrases as sync/read results; there is no separate `error:` block.
+- When no view matches a non-empty requested scope set, the final `Hint:` line tells the caller to run `sync_dependencies` with those exact scopes.
 
 This pairs with the explicit sync point: check first, then sync only when the view is missing or stale.

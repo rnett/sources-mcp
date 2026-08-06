@@ -23,18 +23,20 @@ class SyncCheckTools(
 
     internal suspend fun executeSync(args: JsonObject?): CallToolResult {
         if (args == null) {
-            return errorResult("Error: No arguments provided.")
+            return errorResult(ToolError(ErrorCodes.NO_ARGUMENTS, "No arguments provided."))
         }
 
         val projectRootText = args["projectRoot"]?.jsonPrimitive?.content.orEmpty()
         if (projectRootText.isBlank()) {
-            return errorResult("Error: 'projectRoot' is required and must not be blank.")
+            return errorResult(
+                ToolError(ErrorCodes.PROJECT_ROOT_BLANK, "'projectRoot' is required and must not be blank."),
+            )
         }
 
         val projectRoot = try {
             validateProjectRoot(projectRootText)
         } catch (e: ProjectRootValidationException) {
-            return errorResult("Error: ${e.message}")
+            return errorResult(toolErrorFor(e, SYNC_FALLBACK_MESSAGE))
         }
 
         val scopes = (args["scopes"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()).toSet()
@@ -63,16 +65,18 @@ class SyncCheckTools(
                 appendLine("depHash: ${manifest.depHash}")
                 appendLine("dependencyCount: ${manifest.dependencies.size}")
                 appendLine("scopes: ${manifest.scopes.ifEmpty { listOf("(all)") }.joinToString(", ")}")
+                appendFailedDependencies(manifest.failedDependencies)
             }
-            CallToolResult(content = listOf(TextContent(text = output)))
+            successResult(output, manifest.failedDependencies)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: ProjectAnalysisException) {
-            logger.warn("sync_dependencies rejected project root {}: {}", projectRoot, e.message)
-            errorResult("Error: ${e.message}")
         } catch (e: Exception) {
-            logger.error("sync_dependencies failed for $projectRoot", e)
-            errorResult("Error: Internal error while syncing dependencies. Check server logs for details.")
+            if (e is ProjectAnalysisException || e is ProjectAnalysisFailedException || e is ServerBusyException) {
+                logger.warn("sync_dependencies failed with a client-actionable error: {}", e.message)
+            } else {
+                logger.error("sync_dependencies failed for $projectRoot", e)
+            }
+            errorResult(toolErrorFor(e, SYNC_FALLBACK_MESSAGE))
         }
     }
 
@@ -91,8 +95,10 @@ class SyncCheckTools(
                 "to explore with tools such as rg, fd, or tilth. Pass 'fresh=true' to force ORT re-analysis " +
                 "while reusing cached downloads, or 'redownload=true' to force source downloads. " +
                 "Use 'scopes' to filter by ORT scope name with OR logic. projectRoot must be a nonblank absolute " +
-                "local path of at most 4096 characters; UNC paths are unsupported. Client-visible failures never " +
-                "include absolute project paths. This call is the freshness sync point.",
+                "local path of at most 4096 characters; UNC paths are unsupported. Client-visible failures use " +
+                "a two-line Error/Hint response with a machine-readable errorCode and never include absolute project " +
+                "paths. Partial per-dependency failures keep the call successful and appear in a failedDependencies " +
+                "block with reason phrases; metadata-only packages are silent successes. This call is the freshness sync point.",
             inputSchema = ToolSchema(
                 properties = buildJsonObject {
                     putJsonObject("projectRoot") {
@@ -140,8 +146,10 @@ class SyncCheckTools(
                 "an omitted/empty scopes array checks the newest view regardless of scope variant. This is a lightweight " +
                 "read-only check (no download or ORT analysis, no cache population). Also returns the matched view's " +
                 "age, dependency count, both stored/current hashes, and the 'scopes' field (matched view's scopes, " +
-                "'(all)' for an unscoped view, 'N/A' when no view matched). projectRoot must be a nonblank absolute " +
-                "local path of at most 4096 characters; UNC paths are unsupported.",
+                "'(all)' for an unscoped view, 'N/A' when no view matched), plus failedDependencies with reason phrases. " +
+                "When a requested scoped view is missing, the result hints to call sync_dependencies with the same " +
+                "scopes. Errors use a two-line Error/Hint response with a machine-readable errorCode. projectRoot must " +
+                "be a nonblank absolute local path of at most 4096 characters; UNC paths are unsupported.",
             inputSchema = ToolSchema(
                 properties = buildJsonObject {
                     putJsonObject("projectRoot") {
@@ -165,59 +173,76 @@ class SyncCheckTools(
                 idempotentHint = true
             )
         ) { request ->
-            val args = request.arguments
-                ?: return@addTool errorResult("Error: No arguments provided.")
-
-            val projectRootText = args["projectRoot"]?.jsonPrimitive?.content.orEmpty()
-            if (projectRootText.isBlank()) {
-                return@addTool errorResult("Error: 'projectRoot' is required and must not be blank.")
-            }
-
-            val projectRoot: Path
-            try {
-                projectRoot = validateProjectRoot(projectRootText)
-            } catch (e: ProjectRootValidationException) {
-                return@addTool errorResult("Error: ${e.message}")
-            }
-
-            try {
-                val scopes = (args["scopes"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()).toSet()
-                val stalenessCheck = viewService.check(projectRoot, scopes)
-
-                val output = buildString {
-                    appendLine("## Dependencies Check")
-                    appendLine()
-                    appendLine("viewExists: ${stalenessCheck.viewExists}")
-                    appendLine("fresh: ${stalenessCheck.fresh}")
-                    appendLine("age: ${stalenessCheck.age?.toString() ?: "N/A"}")
-                    appendLine("depHash: ${stalenessCheck.depHash ?: "N/A"}")
-                    appendLine("currentDepHash: ${stalenessCheck.currentDepHash}")
-                    appendLine("dependencyCount: ${stalenessCheck.dependencyCount ?: "N/A"}")
-                    appendLine(
-                        "scopes: " + if (!stalenessCheck.viewExists) {
-                            "N/A"
-                        } else {
-                            stalenessCheck.scopes.ifEmpty { setOf("(all)") }.sorted().joinToString(", ")
-                        }
-                    )
-                    if (stalenessCheck.failedDependencies.isNotEmpty()) {
-                        appendLine()
-                        appendLine("failedDependencies:")
-                        stalenessCheck.failedDependencies.forEach { appendLine("  - $it") }
-                    }
-                    if (stalenessCheck.error != null) {
-                        appendLine()
-                        appendLine("error: ${stalenessCheck.error}")
-                    }
-                }
-
-                return@addTool CallToolResult(content = listOf(TextContent(text = output)))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logger.error("check_dependencies failed for $projectRoot", e)
-                return@addTool errorResult("Error: Internal error while checking dependencies. Check server logs for details.")
-            }
+            executeCheck(request.arguments)
         }
+    }
+
+    internal suspend fun executeCheck(args: JsonObject?): CallToolResult {
+        if (args == null) {
+            return errorResult(ToolError(ErrorCodes.NO_ARGUMENTS, "No arguments provided."))
+        }
+
+        val projectRootText = args["projectRoot"]?.jsonPrimitive?.content.orEmpty()
+        if (projectRootText.isBlank()) {
+            return errorResult(
+                ToolError(ErrorCodes.PROJECT_ROOT_BLANK, "'projectRoot' is required and must not be blank."),
+            )
+        }
+
+        val projectRoot = try {
+            validateProjectRoot(projectRootText)
+        } catch (e: ProjectRootValidationException) {
+            return errorResult(toolErrorFor(e, CHECK_FALLBACK_MESSAGE))
+        }
+
+        val scopes = (args["scopes"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()).toSet()
+        return try {
+            val stalenessCheck = viewService.check(projectRoot, scopes)
+            val output = buildString {
+                appendLine("## Dependencies Check")
+                appendLine()
+                appendLine("viewExists: ${stalenessCheck.viewExists}")
+                appendLine("fresh: ${stalenessCheck.fresh}")
+                appendLine("age: ${stalenessCheck.age?.toString() ?: "N/A"}")
+                appendLine("depHash: ${stalenessCheck.depHash ?: "N/A"}")
+                appendLine("currentDepHash: ${stalenessCheck.currentDepHash}")
+                appendLine("dependencyCount: ${stalenessCheck.dependencyCount ?: "N/A"}")
+                appendLine(
+                    "scopes: " + if (!stalenessCheck.viewExists) {
+                        "N/A"
+                    } else {
+                        stalenessCheck.scopes.ifEmpty { setOf("(all)") }.sorted().joinToString(", ")
+                    },
+                )
+                appendFailedDependencies(stalenessCheck.failedDependencies)
+                if (!stalenessCheck.viewExists && scopes.isNotEmpty()) {
+                    appendLine()
+                    appendLine(
+                        "Hint: No view synced for scopes [${scopes.sorted().joinToString(", ")}]; " +
+                            "call sync_dependencies with the same scopes first.",
+                    )
+                }
+            }
+            successResult(output, stalenessCheck.failedDependencies)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.error("check_dependencies failed for $projectRoot", e)
+            errorResult(toolErrorFor(e, CHECK_FALLBACK_MESSAGE))
+        }
+    }
+
+    private fun StringBuilder.appendFailedDependencies(failures: List<FailedDependency>) {
+        if (failures.isEmpty()) return
+        appendLine()
+        appendLine("failedDependencies:")
+        failures.forEach { failure ->
+            appendLine("- ${failure.id} — ${dependencyFailureReasonPhrase(failure.reason)}")
+        }
+    }
+
+    private companion object {
+        const val SYNC_FALLBACK_MESSAGE = "Internal error while syncing dependencies. Check server logs for details."
+        const val CHECK_FALLBACK_MESSAGE = "Internal error while checking dependencies. Check server logs for details."
     }
 }

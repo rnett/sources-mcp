@@ -33,6 +33,11 @@ import kotlin.io.path.writeText
 import kotlin.time.Duration as KotlinDuration
 import kotlin.time.Duration.Companion.minutes
 
+internal class ServerBusyException : IOException(BARRIER_BUSY_MESSAGE)
+
+private const val BARRIER_BUSY_MESSAGE =
+    "Server is busy preparing dependency sources for another operation; retry shortly."
+
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
 class SourcesViewService(
     private val dependencyAnalyzer: DependencyAnalyzer,
@@ -55,8 +60,6 @@ class SourcesViewService(
         private const val WINDOWS_MAX_PATH = 260
         private const val JUNCTION_PATH_WARN_THRESHOLD = 200
         private const val MAX_MANIFEST_SIZE = 10L * 1024 * 1024 // 10MB
-        private const val BARRIER_BUSY_MESSAGE =
-            "Server is busy preparing dependency sources for another operation; retry shortly."
         private const val MAX_DEPENDENCIES = 50_000
     }
 
@@ -147,11 +150,11 @@ class SourcesViewService(
                         )
                     } catch (exception: LockAcquisitionException) {
                         logger.warn("Failed to acquire the CAS garbage-collection barrier", exception)
-                        throw IOException(BARRIER_BUSY_MESSAGE)
+                        throw ServerBusyException()
                     }
 
                     val manifest = try {
-                        val (dependencies, failedIds) = downloadAndLinkDependencies(
+                        val (dependencies, failedDependencies) = downloadAndLinkDependencies(
                             packages = filteredPackages,
                             sourcesDir = sourcesDir,
                             redownload = mode == SyncMode.REDOWNLOAD_SOURCES || mode == SyncMode.FULL_REFRESH,
@@ -165,7 +168,7 @@ class SourcesViewService(
                             scopes = scopes,
                             depHash = depHash,
                             dependencies = dependencies,
-                            failedDependencies = failedIds,
+                            failedDependencies = failedDependencies,
                         ).also { completedManifest ->
                             baseDir.resolve("manifest.json").writeText(
                                 json.encodeToString(ViewManifest.serializer(), completedManifest)
@@ -260,7 +263,7 @@ class SourcesViewService(
         sourcesDir: Path,
         redownload: Boolean,
         deduplicate: Boolean,
-    ): Pair<List<ViewDependency>, List<String>> = coroutineScope {
+    ): Pair<List<ViewDependency>, List<FailedDependency>> = coroutineScope {
         val results = packages.chunked(parallelism.coerceAtLeast(1)).flatMap { chunk ->
             chunk.map { pkg ->
                 async {
@@ -286,29 +289,55 @@ class SourcesViewService(
                         throw e
                     } catch (e: Exception) {
                         logger.warn("Failed to process dependency ${pkg.id.toCoordinates()}: ${e.message}")
-                        null to pkg.id.toCoordinates()
+                        val reason = when (e) {
+                            is NoSourceAvailableException -> DependencyFailureReason.NO_SOURCE_AVAILABLE
+                            is DownloadFailedException -> DependencyFailureReason.DOWNLOAD_FAILED
+                            else -> DependencyFailureReason.INTERNAL
+                        }
+                        null to FailedDependency(pkg.id.toCoordinates(), reason)
                     }
                 }
             }.awaitAll()
         }
 
         val downloaded = results.mapNotNull { it.first }
-        val failures = results.mapNotNull { it.second }
+        val downloadFailures = results.mapNotNull { it.second }
         val plans = if (deduplicate) {
             createArtifactLinkPlans(downloaded)
         } else {
             downloaded.map { ArtifactLinkPlan.FullDirectory(it.dependency, it.casPath) }
         }
 
-        val dependencies = plans.chunked(parallelism.coerceAtLeast(1)).flatMap { chunk ->
+        val materialized = plans.chunked(parallelism.coerceAtLeast(1)).flatMap { chunk ->
             chunk.map { plan ->
                 async {
-                    materializeArtifact(plan, sourcesDir)
-                    manifestDependency(plan)
+                    try {
+                        materializeArtifact(plan, sourcesDir)
+                        manifestDependency(plan) to null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.warn("Failed to materialize dependency ${plan.dependency.id}: ${e.message}")
+                        cleanupPartialLink(plan.dependency, sourcesDir)
+                        null to FailedDependency(plan.dependency.id, DependencyFailureReason.INTERNAL)
+                    }
                 }
             }.awaitAll()
         }
-        dependencies to failures
+        val dependencies = materialized.mapNotNull { it.first }
+        val materializeFailures = materialized.mapNotNull { it.second }
+        dependencies to (downloadFailures + materializeFailures)
+    }
+
+    private suspend fun cleanupPartialLink(dependency: ViewDependency, sourcesDir: Path) {
+        val linkDir = dependencyLinkDir(dependency, sourcesDir)
+        runCatching {
+            withContext(Dispatchers.IO) {
+                if (linkDir.exists()) linkDir.deleteRecursively()
+            }
+        }.onFailure { failure ->
+            logger.warn("Failed to clean partial link state for ${dependency.id}", failure)
+        }
     }
 
     private suspend fun createArtifactLinkPlans(
@@ -360,11 +389,13 @@ class SourcesViewService(
         }
     }
 
+    private fun dependencyLinkDir(dependency: ViewDependency, sourcesDir: Path): Path = sourcesDir.resolve(
+        "${dependency.ecosystem}/${dependency.namespace}/${dependency.name}/${dependency.version}",
+    ).normalize()
+
     private suspend fun materializeArtifact(plan: ArtifactLinkPlan, sourcesDir: Path) {
         val dependency = plan.dependency
-        val linkDir = sourcesDir.resolve(
-            "${dependency.ecosystem}/${dependency.namespace}/${dependency.name}/${dependency.version}",
-        ).normalize()
+        val linkDir = dependencyLinkDir(dependency, sourcesDir)
         withContext(Dispatchers.IO) {
             linkDir.parent.createDirectories()
         }

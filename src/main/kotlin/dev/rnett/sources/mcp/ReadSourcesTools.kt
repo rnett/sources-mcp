@@ -26,8 +26,10 @@ internal const val READ_SOURCES_TOOL_DESCRIPTION =
         "include all dependencies; otherwise a dependency scope is included iff depScope == userScope || " +
         "depScope.endsWith(\":${'$'}userScope\"). forceRefresh=false maps to CACHED and forceRefresh=true maps to " +
         "FULL_REFRESH. Returns viewPath, sourcesRoot, sessionId, createdAt, depHash, dependencyCount, scopes, " +
-        "and up to 200 ordinal-sorted dependency coordinates. Search/index is unavailable; use filesystem " +
-        "search tools on sourcesRoot."
+        "up to 200 ordinal-sorted dependency coordinates, and a failedDependencies block with reason phrases " +
+        "when individual dependencies cannot be materialized; metadata-only packages are silent successes. " +
+        "Errors use a two-line Error/Hint response with a machine-readable errorCode. Search/index is unavailable; " +
+        "use filesystem search tools on sourcesRoot."
 
 internal val READ_SOURCES_TOOL_ANNOTATIONS = ToolAnnotations(
     title = null,
@@ -76,15 +78,23 @@ class ReadSourcesTools(
     }
 
     internal suspend fun execute(args: JsonObject?): CallToolResult {
-        val projectRootText = args?.get("projectRoot")?.jsonPrimitive?.content.orEmpty()
+        if (args == null) {
+            return errorResult(ToolError(ErrorCodes.NO_ARGUMENTS, "No arguments provided."))
+        }
+        val projectRootText = args["projectRoot"]?.jsonPrimitive?.content.orEmpty()
+        if (projectRootText.isBlank()) {
+            return errorResult(
+                ToolError(ErrorCodes.PROJECT_ROOT_BLANK, "'projectRoot' is required and must not be blank."),
+            )
+        }
         val projectRoot = try {
             validateProjectRoot(projectRootText)
         } catch (e: ProjectRootValidationException) {
-            return errorResult(e.message.orEmpty())
+            return errorResult(toolErrorFor(e, READ_FALLBACK_MESSAGE))
         }
 
-        val scopes = args?.get("scopes")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
-        val mode = if (args?.get("forceRefresh")?.jsonPrimitive?.booleanOrNull == true) {
+        val scopes = args["scopes"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
+        val mode = if (args["forceRefresh"]?.jsonPrimitive?.booleanOrNull == true) {
             SyncMode.FULL_REFRESH
         } else {
             SyncMode.CACHED
@@ -96,12 +106,16 @@ class ReadSourcesTools(
                 scopes = scopes,
                 mode = mode,
             )
-            CallToolResult(content = listOf(TextContent(render(sessionView))))
+            successResult(render(sessionView), sessionView.manifest.failedDependencies)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error("read_dependency_sources failed for $projectRoot", e)
-            errorResult("Unable to prepare dependency sources. Check server logs for details and retry.")
+            if (e is ProjectAnalysisException || e is ProjectAnalysisFailedException || e is ServerBusyException) {
+                logger.warn("read_dependency_sources failed with a client-actionable error: {}", e.message)
+            } else {
+                logger.error("read_dependency_sources failed for $projectRoot", e)
+            }
+            errorResult(toolErrorFor(e, READ_FALLBACK_MESSAGE))
         }
     }
 
@@ -133,11 +147,19 @@ class ReadSourcesTools(
                     )
                 }
             }
+            if (manifest.failedDependencies.isNotEmpty()) {
+                appendLine()
+                appendLine("failedDependencies:")
+                manifest.failedDependencies.forEach { failure ->
+                    appendLine("- ${failure.id} — ${dependencyFailureReasonPhrase(failure.reason)}")
+                }
+            }
         }
     }
 
 
     private companion object {
         const val MAX_RENDERED_DEPENDENCIES = 200
+        const val READ_FALLBACK_MESSAGE = "Unable to prepare dependency sources. Check server logs for details and retry."
     }
 }
