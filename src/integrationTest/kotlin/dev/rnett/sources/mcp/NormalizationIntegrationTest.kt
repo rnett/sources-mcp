@@ -2,6 +2,7 @@ package dev.rnett.sources.mcp
 
 import dev.rnett.sources.mcp.normalization.*
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -12,11 +13,9 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
-import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlin.test.assertFailsWith
 
 /**
  * End-to-end integration tests for the full 7-step normalization pipeline.
@@ -205,36 +204,49 @@ class NormalizationIntegrationTest {
 
     // ---------------------------------------------------------------------
     // Task 5.5: Go module integration test
-    // The environment-specific ORT issue is logged server-side; clients receive a fixed typed failure.
+    // Toolchain-gated happy path: skipped (assumption) when the `go` binary is absent,
+    // asserts a resolved Go project when it is present.
     // ---------------------------------------------------------------------
 
     @Test
-    fun testGoAnalysisFailureBecauseMissingBinary() {
+    fun testGoAnalysis() {
+        Assumptions.assumeTrue(goToolchainAvailable(), "Go toolchain not available; skipping")
         val projectDir = tempDir.resolve("go-project")
         projectDir.createDirectories()
         writeGoProject(projectDir, "github.com/example/test", "github.com/pkg/errors v0.9.1")
 
-        val exception = assertFailsWith<ProjectAnalysisFailedException> {
-            analyzer.analyzeDependencies(projectDir)
-        }
-        assertEquals("Dependency analysis failed.", exception.message)
+        val result = analyzer.analyzeDependencies(projectDir)
+        assertNotNull(result)
+        assertTrue(result.result.projects.any { it.id.type == "GoMod" }, "Should find GoMod project")
+        assertTrue(
+            result.result.packages.any {
+                it.id.name == "github.com/pkg/errors" && it.id.version == "0.9.1"
+            },
+            "Should resolve github.com/pkg/errors v0.9.1. Found packages: " +
+                result.result.packages.joinToString { it.id.toCoordinates() }
+        )
     }
 
     // ---------------------------------------------------------------------
     // Task 5.6: Python sdist integration test
-    // The environment-specific ORT issue is logged server-side; clients receive a fixed typed failure.
+    // Toolchain-gated happy path: skipped (assumption) when `python-inspector` is absent,
+    // asserts a resolved PIP project when it is present.
     // ---------------------------------------------------------------------
 
     @Test
-    fun testPythonAnalysisFailureBecauseMissingInspector() {
+    fun testPythonAnalysis() {
+        Assumptions.assumeTrue(pythonInspectorAvailable(), "python-inspector not available; skipping")
         val projectDir = tempDir.resolve("pip-project")
         projectDir.createDirectories()
         writePipProject(projectDir, "requests==2.31.0")
 
-        val exception = assertFailsWith<ProjectAnalysisFailedException> {
-            analyzer.analyzeDependencies(projectDir)
-        }
-        assertEquals("Dependency analysis failed.", exception.message)
+        val result = analyzer.analyzeDependencies(projectDir)
+        assertNotNull(result)
+        assertTrue(result.result.projects.any { it.id.type == "PIP" }, "Should find PIP project")
+        assertTrue(
+            result.result.packages.any { it.id.name == "requests" && it.id.version == "2.31.0" },
+            "Should resolve requests==2.31.0"
+        )
     }
 
     // ---------------------------------------------------------------------
@@ -345,13 +357,43 @@ class NormalizationIntegrationTest {
     }
 
     private fun writeGoProject(dir: Path, moduleName: String, requireStatement: String) {
+        // The require directive must use the block form (one entry per line); Go rejects a single-line
+        // `require (module v1.2.3)` with "usage: require module/path v1.2.3".
         dir.resolve("go.mod").writeText(
             """
             module $moduleName
 
             go 1.21
 
-            require ($requireStatement)
+            require (
+                $requireStatement
+            )
+            """.trimIndent()
+        )
+        // ORT's GoMod manager analyzes with a clean GOPATH and `GOPROXY=direct`, and Go 1.16+ fails
+        // `go list -m all` with "missing go.sum entry" without an in-sync go.sum.
+        dir.resolve("go.sum").writeText(
+            """
+            github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
+            github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
+            """.trimIndent()
+        )
+        // ORT's GoMod manager filters the module graph to the modules needed for vendoring via
+        // `go mod why -m -vendor`: without any Go source file the required module "does not need to be vendored",
+        // is removed from the graph, and never surfaces as a Package in the analyzer result. Importing it makes the
+        // module vendorable so the graph (and the result's package set) keeps it. A blank import avoids
+        // an unused-import error.
+        val modulePath = requireStatement.substringBefore(' ').trim()
+        dir.resolve("main.go").writeText(
+            """
+            package main
+
+            import (
+                _ "$modulePath"
+            )
+
+            func main() {
+            }
             """.trimIndent()
         )
     }

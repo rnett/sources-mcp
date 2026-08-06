@@ -165,8 +165,9 @@ or that provides query-based access to sources.
 
 ### Items
 
-1. **Integration test robustness** — The `test-harness` openspec change was archived with zero
-   tasks completed. Formally verify that key features claimed as "done" are actually implemented:
+1. **Integration test robustness** — COMPLETE — The `2026-08-05-integration-test-robustness` change
+   (archived at `openspec/changes/archive/2026-08-05-2026-08-05-integration-test-robustness/`) verified
+   and implemented the previously-unverified `test-harness` claims:
    - `Unmanaged` package manager filtering in `DependencyAnalyzer`
    - `file.isFile` guard in `DependencyCacheService`
    - Multi-ecosystem integration tests (Gradle, NPM, Maven, Cargo, Go, Pip)

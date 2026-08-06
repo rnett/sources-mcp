@@ -1,5 +1,6 @@
 package dev.rnett.sources.mcp
 
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -155,7 +156,8 @@ class DependencyAnalyzerIntegrationTest {
     }
 
     @Test
-    fun testNpmWorkspacesIntegration() {
+    fun testNpmWorkspacesWithoutSubpackageLockFilesFail() {
+        Assumptions.assumeTrue(npmToolchainAvailable(), "npm toolchain not available; skipping")
         val rootDir = tempDir.resolve("npm-workspaces")
         testProject(rootDir) {
             npm {
@@ -173,6 +175,47 @@ class DependencyAnalyzerIntegrationTest {
             analyzer.analyzeDependencies(rootDir)
         }
         assertTrue(exception.message == "Dependency analysis failed.")
+    }
+
+    @Test
+    fun testNpmWorkspacesPositive() {
+        Assumptions.assumeTrue(npmToolchainAvailable(), "npm toolchain not available; skipping")
+        val rootDir = tempDir.resolve("npm-workspaces-positive")
+        testProject(rootDir) {
+            npm {
+                name("root")
+                addWorkspace("packages/*")
+            }
+            npmSubproject("packages/pkg1") {
+                name("pkg1")
+                addDependency("lodash", "4.17.21")
+            }
+            npmSubproject("packages/pkg2") {
+                name("pkg2")
+                addDependency("lodash", "4.17.21")
+            }
+        }
+
+        assertTrue(
+            rootDir.resolve("packages/pkg1/package-lock.json").toFile().isFile,
+            "pkg1 must have a package-lock.json"
+        )
+        assertTrue(
+            rootDir.resolve("packages/pkg2/package-lock.json").toFile().isFile,
+            "pkg2 must have a package-lock.json"
+        )
+
+        val result = analyzer.analyzeDependencies(rootDir)
+        assertNotNull(result)
+        val projects = result.result.projects
+        assertTrue(
+            projects.any { it.id.type == "NPM" && it.id.name == "pkg1" },
+            "Should detect pkg1 as an individual NPM project"
+        )
+        assertTrue(
+            projects.any { it.id.type == "NPM" && it.id.name == "pkg2" },
+            "Should detect pkg2 as an individual NPM project"
+        )
     }
 
     @Test
@@ -224,6 +267,7 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testGoModIntegration() {
+        Assumptions.assumeTrue(goToolchainAvailable(), "Go toolchain not available; skipping")
         val project = testProject(tempDir.resolve("go-project")) {
             go {
                 moduleName("github.com/rnett/test")
@@ -231,10 +275,15 @@ class DependencyAnalyzerIntegrationTest {
             }
         }
 
-        // Fails due to missing 'go' binary in environment
-        assertFailsWith<RuntimeException> {
-            analyzer.analyzeDependencies(project.root)
-        }
+        val result = analyzer.analyzeDependencies(project.root)
+        assertNotNull(result)
+        val projects = result.result.projects
+        assertTrue(projects.any { it.id.type == "GoMod" }, "Should find GoMod project")
+        assertTrue(
+            result.result.packages.any { it.id.name == "github.com/pkg/errors" && it.id.version == "0.9.1" },
+            "Should resolve github.com/pkg/errors v0.9.1. Found packages: " +
+                result.result.packages.joinToString { it.id.toCoordinates() }
+        )
     }
 
     @Test
@@ -254,15 +303,20 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testPipIntegration() {
+        Assumptions.assumeTrue(pythonInspectorAvailable(), "python-inspector not available; skipping")
         val project = testProject(tempDir.resolve("pip-project")) {
             pip {
                 addRequirement("requests==2.31.0")
             }
         }
 
-        // Fails due to missing 'python-inspector' in environment
-        assertFailsWith<RuntimeException> {
-            analyzer.analyzeDependencies(project.root)
-        }
+        val result = analyzer.analyzeDependencies(project.root)
+        assertNotNull(result)
+        val projects = result.result.projects
+        assertTrue(projects.any { it.id.type == "PIP" }, "Should find PIP project")
+        assertTrue(
+            result.result.packages.any { it.id.name == "requests" && it.id.version == "2.31.0" },
+            "Should resolve requests==2.31.0"
+        )
     }
 }

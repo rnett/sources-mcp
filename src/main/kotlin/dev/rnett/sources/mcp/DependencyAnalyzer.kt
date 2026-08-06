@@ -163,7 +163,16 @@ class DependencyAnalyzer(
 
     private fun findProjectManagedFiles(projectRoot: Path) = Analyzer(AnalyzerConfiguration()).findManagedFiles(
         absoluteProjectPath = projectRoot.toFile(), // ORT API requires java.io.File
-        packageManagers = PackageManagerFactory.ALL.values.filter { it.descriptor.id != "Unmanaged" },
+        packageManagers = supportedPackageManagers(),
         repositoryConfiguration = RepositoryConfiguration()
     )
 }
+
+/**
+ * The package-manager factories used for managed-file discovery: every factory in
+ * [PackageManagerFactory.ALL] except the `Unmanaged` one. Keeping `Unmanaged` out ensures a
+ * directory without real manifests is never reported as a project (see the "no supported
+ * projects" precondition in [DependencyAnalyzer.analyzeDependencies]).
+ */
+internal fun supportedPackageManagers(): List<PackageManagerFactory> =
+    PackageManagerFactory.ALL.values.filter { it.descriptor.id != "Unmanaged" }

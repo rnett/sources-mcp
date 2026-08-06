@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import org.junit.jupiter.api.io.TempDir
+import org.ossreviewtoolkit.analyzer.PackageManagerFactory
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -42,6 +43,52 @@ class DependencyAnalyzerTest {
             projectRoot = tempDir,
             expectedMessage = "projectRoot contains no supported projects",
         )
+    }
+
+    @Test
+    fun testSupportedPackageManagersEqualsAllMinusUnmanaged() {
+        val expected = PackageManagerFactory.ALL.values.filter { it.descriptor.id != "Unmanaged" }.toSet()
+        assertEquals(expected, supportedPackageManagers().toSet())
+    }
+
+    @Test
+    fun testSupportedPackageManagersContainKeyEcosystems() {
+        val ids = supportedPackageManagers().map { it.descriptor.id }
+        listOf("GradleInspector", "NPM", "Maven", "Cargo", "GoMod", "PIP").forEach { expected ->
+            assertTrue(expected in ids, "Expected package-manager factory '$expected' to be present")
+        }
+    }
+
+    @Test
+    fun testAnalyzeDirectoryWithOnlyNonManifestFilesRejected() {
+        tempDir.resolve("README.txt").writeText("not a package-manager manifest")
+
+        assertPathFreePreconditionFailure(
+            projectRoot = tempDir,
+            expectedMessage = "projectRoot contains no supported projects",
+        )
+    }
+
+    @Test
+    fun testSameDirectoryWithBuildGradleDetectsGradleProject() {
+        tempDir.resolve("README.txt").writeText("not a package-manager manifest")
+        tempDir.resolve("build.gradle").writeText(
+            """
+            plugins {
+                id 'java'
+            }
+            repositories {
+                mavenCentral()
+            }
+            dependencies {
+                implementation 'org.apache.commons:commons-lang3:3.12.0'
+            }
+        """.trimIndent()
+        )
+
+        val result = analyzer.analyzeDependencies(tempDir)
+        assertNotNull(result)
+        assertNotNull(result.result.projects.find { it.id.type == "Gradle" })
     }
 
     @Test
