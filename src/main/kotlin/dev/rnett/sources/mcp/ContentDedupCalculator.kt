@@ -44,6 +44,10 @@ open class ContentDedupCalculator(
     private val logger = LoggerFactory.getLogger(ContentDedupCalculator::class.java)
     private val cacheComputationMutex = Mutex()
 
+    internal var hashFn: suspend (Path) -> String = { file ->
+        withContext(Dispatchers.IO) { sha256Hex(file) }
+    }
+
     /**
      * Computes the deduplication result for a single common/platform pair.
      *
@@ -144,7 +148,7 @@ open class ContentDedupCalculator(
                 chunk.map { file ->
                     async {
                         val relativePath = normalizeRelativePath(casDir.relativize(file).toString())
-                        val contentHash = withContext(Dispatchers.IO) { sha256Hex(file) }
+                        val contentHash = hashFn(file)
                         val basename = relativePath.substringAfterLast('/')
                         contentHash to basename
                     }
@@ -187,7 +191,7 @@ open class ContentDedupCalculator(
                 chunk.map { file ->
                     async {
                         val relativePath = normalizeRelativePath(platformCasDir.relativize(file).toString())
-                        val contentHash = withContext(Dispatchers.IO) { sha256Hex(file) }
+                        val contentHash = hashFn(file)
                         val basename = relativePath.substringAfterLast('/')
 
                         when {

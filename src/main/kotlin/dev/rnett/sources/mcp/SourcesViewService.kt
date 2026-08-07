@@ -38,6 +38,10 @@ internal class ServerBusyException : IOException(BARRIER_BUSY_MESSAGE)
 private const val BARRIER_BUSY_MESSAGE =
     "Server is busy preparing dependency sources for another operation; retry shortly."
 
+internal fun resolveParallelism(env: Map<String, String> = System.getenv()): Int =
+    (env["SOURCES_VIEW_PARALLELISM"]?.toIntOrNull()
+        ?: Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
+
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)
 class SourcesViewService(
     private val dependencyAnalyzer: DependencyAnalyzer,
@@ -49,6 +53,7 @@ class SourcesViewService(
     ),
     private val casGcBarrierTimeout: KotlinDuration = 10.minutes,
     private val viewCacheMaxEntries: Int = MAX_CACHE_SIZE,
+    private val parallelism: Int = resolveParallelism(),
 ) {
     private val logger = LoggerFactory.getLogger(SourcesViewService::class.java)
     private val json = Json { prettyPrint = true }
@@ -72,13 +77,13 @@ class SourcesViewService(
     private val syncMutexes = ConcurrentHashMap<ViewCacheKey, SyncMutexEntry>()
 
     internal var capacityEvictionVictimSelectorForTest: ((Set<ViewCacheKey>, Int) -> List<ViewCacheKey>)? = null
+    internal var materializeFn: suspend (ArtifactLinkPlan, Path) -> Unit = { plan, sourcesDir ->
+        materializeArtifactInternal(plan, sourcesDir)
+    }
 
     init {
         require(viewCacheMaxEntries > 0) { "viewCacheMaxEntries must be positive" }
     }
-
-    private val parallelism: Int = System.getenv("SOURCES_VIEW_PARALLELISM")?.toIntOrNull()
-        ?: Runtime.getRuntime().availableProcessors()
 
     /**
      * Analyzes project dependencies, downloads all source artifacts, and creates a view directory
@@ -312,7 +317,7 @@ class SourcesViewService(
             chunk.map { plan ->
                 async {
                     try {
-                        materializeArtifact(plan, sourcesDir)
+                        materializeFn(plan, sourcesDir)
                         manifestDependency(plan) to null
                     } catch (e: CancellationException) {
                         throw e
@@ -393,7 +398,7 @@ class SourcesViewService(
         "${dependency.ecosystem}/${dependency.namespace}/${dependency.name}/${dependency.version}",
     ).normalize()
 
-    private suspend fun materializeArtifact(plan: ArtifactLinkPlan, sourcesDir: Path) {
+    private suspend fun materializeArtifactInternal(plan: ArtifactLinkPlan, sourcesDir: Path) {
         val dependency = plan.dependency
         val linkDir = dependencyLinkDir(dependency, sourcesDir)
         withContext(Dispatchers.IO) {

@@ -5,17 +5,19 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.async
-import org.ossreviewtoolkit.analyzer.Analyzer
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.ossreviewtoolkit.analyzer.Analyzer
 import org.ossreviewtoolkit.model.AnalyzerResult
 import org.ossreviewtoolkit.model.DependencyGraph
 import org.ossreviewtoolkit.model.Identifier
 import org.ossreviewtoolkit.model.Package
 import org.ossreviewtoolkit.model.RemoteArtifact
+import org.ossreviewtoolkit.model.RootDependencyIndex
 import org.ossreviewtoolkit.model.VcsInfo
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
@@ -50,7 +52,10 @@ class SourcesViewServiceConcurrencyTest {
             dependencyGraphs = mapOf(
                 "Maven" to DependencyGraph(
                     packages = pkgIds,
-                    scopes = mapOf(DependencyGraph.qualifyScope(pkgIds[0], "compile") to emptyList()),
+                    scopes = mapOf(
+                        DependencyGraph.qualifyScope(Identifier("Maven", "com.example", "fixture", "1.0.0"), "compile") to
+                            pkgIds.indices.map { RootDependencyIndex(root = it, fragment = 0) },
+                    ),
                     nodes = pkgIds.mapIndexed { i, _ ->
                         org.ossreviewtoolkit.model.DependencyGraphNode(pkg = i, fragment = 0)
                     },
@@ -159,19 +164,26 @@ class SourcesViewServiceConcurrencyTest {
             every { computeDepHash(any<Path>(), any()) } returns "hash-parallel"
         }
 
-        val inFlight = AtomicInteger(0)
-        val maxConcurrent = AtomicInteger(0)
-
+        val downloadInFlight = AtomicInteger(0)
+        val downloadMaxConcurrent = AtomicInteger(0)
+        val materializeInFlight = AtomicInteger(0)
+        val materializeMaxConcurrent = AtomicInteger(0)
         val env = SourcesMcpEnvironment(tempDir)
 
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {
             coEvery { downloadSources(any(), any()) } coAnswers {
-                val current = inFlight.incrementAndGet()
-                maxConcurrent.updateAndGet { kotlin.math.max(it, current) }
-                // Simulate some work
-                testScheduler.advanceTimeBy(10)
-                inFlight.decrementAndGet()
-                tempDir.resolve("cas").also { it.createDirectories(); it.resolve("File.kt").writeText("") }
+                val current = downloadInFlight.incrementAndGet()
+                downloadMaxConcurrent.updateAndGet { maxOf(it, current) }
+                try {
+                    delay(50)
+                    val pkg = invocation.args[0] as Package
+                    tempDir.resolve("cas-${pkg.id.name}").also {
+                        it.createDirectories()
+                        it.resolve("File.kt").writeText("")
+                    }
+                } finally {
+                    downloadInFlight.decrementAndGet()
+                }
             }
         }
 
@@ -179,23 +191,37 @@ class SourcesViewServiceConcurrencyTest {
             dependencyAnalyzer = mockAnalyzer,
             downloader = mockDownloader,
             env = env,
+            parallelism = configuredParallelism,
         )
-
-        val projectDir = tempDir.resolve("parallel-project").also { it.createDirectories() }
-
-        // Override the parallelism field via reflection to ensure controlled test
-        val parallelismField = SourcesViewService::class.java.getDeclaredField("parallelism")
-        parallelismField.isAccessible = true
-        parallelismField.setInt(service, configuredParallelism)
-
-        val syncJob = async(testDispatcher) {
-            service.sync(projectDir)
+        val originalMaterializeFn = service.materializeFn
+        service.materializeFn = { plan, sourcesDir ->
+            val current = materializeInFlight.incrementAndGet()
+            materializeMaxConcurrent.updateAndGet { maxOf(it, current) }
+            try {
+                delay(50)
+                originalMaterializeFn(plan, sourcesDir)
+            } finally {
+                materializeInFlight.decrementAndGet()
+            }
         }
 
-        testScheduler.advanceUntilIdle()
-        val view = syncJob.await()
+        val projectDir = tempDir.resolve("parallel-project").also { it.createDirectories() }
+        val syncJob = async(testDispatcher) { service.sync(projectDir) }
 
-        assertTrue(maxConcurrent.get() <= configuredParallelism,
-            "Max concurrent downloads ($maxConcurrent) should not exceed configured parallelism ($configuredParallelism)")
+        testScheduler.advanceUntilIdle()
+        syncJob.await()
+
+        val downloadPeak = downloadMaxConcurrent.get()
+        val materializePeak = materializeMaxConcurrent.get()
+        assertTrue(
+            downloadPeak <= configuredParallelism,
+            "Peak concurrent downloads ($downloadPeak) exceeded configured parallelism ($configuredParallelism)",
+        )
+        assertTrue(downloadPeak > 1, "Downloads did not overlap; observed peak was $downloadPeak")
+        assertTrue(
+            materializePeak <= configuredParallelism,
+            "Peak concurrent materializations ($materializePeak) exceeded configured parallelism ($configuredParallelism)",
+        )
+        assertTrue(materializePeak > 1, "Materializations did not overlap; observed peak was $materializePeak")
     }
 }
