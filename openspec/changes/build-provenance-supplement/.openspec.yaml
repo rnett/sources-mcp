@@ -1,0 +1,14 @@
+# Change metadata for build-provenance-supplement.
+#
+# depends_on records the cross-proposal sequencing contract (architect §4/§7): this change
+# MUST be implemented after self-contained-tool-provisioning because it depends on that
+# change's AnalyzerConfiguration/RepositoryConfiguration passthrough and its
+# DependencyRequestOptions data class (and the secure-by-default analyzeSetupPyInsecurely
+# flag). The unified tool-provisioning change owns the base plumbing; this change builds on
+# it (adds includeBuildProvenance and isSupplementary), so it declares the dependency on it.
+name: build-provenance-supplement
+description: Supplementary build-time provenance for build plugins and Maven extensions.
+priority: high
+tags: [infrastructure, provenance, build]
+skip_specs: false
+depends_on: [self-contained-tool-provisioning]

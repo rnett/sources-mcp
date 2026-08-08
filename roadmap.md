@@ -205,6 +205,34 @@ Lower-priority cleanup items from review round 3:
 
 ---
 
+## Blocked / On-Hold Work
+
+Targeted work that is fully designed but blocked pending an upstream dependency
+(the change remains drafted in `openspec/changes/`, not archived; the blocker must be
+resolved before implementation can proceed).
+
+- **`self-contained-tool-provisioning`** — **BLOCKED (blocked-on-upstream)**
+  - **Intent**: Self-contained, vendor-free provisioning of helper tools — `python-inspector`,
+    `nuget-inspector`, `mix_sbom`, `bombom`, and `buildozer` — into a CAS (`cas/tools/...`) and
+    making them visible to ORT's dependency analysis, so Pip/NuGet/Mix/Rebar3/Bazel resolution is
+    self-contained without bundling any native binary into the shadowJar.
+  - **Blocker**: Making provisioned helpers visible requires a per-call PATH/tool-resolution
+    override into ORT 92's subprocesses, but ORT 92 exposes no such seam reachable from
+    `DependencyAnalyzer`/`PackageManager`. The project's hard invariant forbids global
+    `PATH`/`ProcessEnvironment` mutation, ORT will not be forked, and no existing upstream ORT
+    issue provides the needed hook.
+  - **Unblocking dependency**: An upstream ORT issue/PR adding an explicit per-call tool-path or
+    environment seam (e.g. an `Os.withPathOverride`/toolPath option) so provisioned helper tools
+    can be found without global PATH mutation. Tracked upstream issue:
+    [oss-review-toolkit/ort#12279](https://github.com/oss-review-toolkit/ort/issues/12279). A draft
+    upstream issue exists: *"Feature request: per-call PATH / tool-resolution override for
+    in-process (library) use so provisioned helpers can be found without global PATH mutation."*
+    Blocked pending that support.
+  - **OpenSpec change**: `self-contained-tool-provisioning` (BLOCKED, at
+    `openspec/changes/self-contained-tool-provisioning/`)
+
+---
+
 ## Dependency Graph
 
 ```mermaid

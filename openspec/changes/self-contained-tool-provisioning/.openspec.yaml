@@ -1,0 +1,35 @@
+# Change metadata for self-contained-tool-provisioning.
+#
+# Unified lazy tool provisioning for the five small ORT helper binaries
+# (python-inspector, nuget-inspector, mix_sbom, bombom, buildozer). All five are
+# provisioned lazily into cas/tools/<tool>/<version>/<os-arch> on first use through a
+# single ToolProvisioner + ToolCatalog; nothing is bundled into the shadowJar
+# (Vendor-Free Workspace, Invariant #31). This change collapses the previous
+# self-contained-pip-and-dev-scope-foundations (Phase 1, pip bundling) and
+# self-contained-inspectors (Phase 2, lazy CAS for the other four) changes.
+#
+# This change is the ROOT of the unified no-tiers program and the prerequisite for
+# build-provenance-supplement: it owns the AnalyzerConfiguration/RepositoryConfiguration
+# passthrough, the DependencyRequestOptions data class, and the secure-by-default
+# analyzeSetupPyInsecurely flag that build-provenance-supplement builds on.
+# Explicitly root: depends_on: [] (no self-dependency).
+#
+# BLOCKED (2026-08-08): This change requires injecting a per-call PATH/tool-resolution
+# override into ORT 92 subprocesses so the provisioned helper tools (python-inspector,
+# nuget-inspector, mix_sbom, bombom, buildozer) can be found during analysis. ORT 92
+# exposes no such seam from DependencyAnalyzer, the project's hard invariant forbids global
+# PATH/ProcessEnvironment mutation, and ORT will not be forked. A draft upstream issue
+# exists ("Feature request: per-call PATH / tool-resolution override for in-process
+# (library) use so provisioned helpers can be found without global PATH mutation").
+# Tracked upstream issue: https://github.com/oss-review-toolkit/ort/issues/12279
+# Blocked pending upstream ORT support. See roadmap.md (Blocked / On-hold work).
+id: self-contained-tool-provisioning
+name: self-contained-tool-provisioning
+description: Self-contained tool provisioning — unified lazy CAS for python-inspector/nuget-inspector/mix_sbom/bombom/buildozer.
+title: Self-contained tool provisioning — unified lazy CAS for python-inspector/nuget-inspector/mix_sbom/bombom/buildozer
+status: blocked
+priority: high
+tags: [infrastructure, tools, provisioning]
+capabilities: [tool-provisioning, dependency-analysis]
+skip_specs: false
+depends_on: []

@@ -27,6 +27,9 @@ internal sealed class ProjectAnalysisException(message: String) : IllegalArgumen
     class RootNotFound : ProjectAnalysisException("projectRoot does not exist")
     class RootNotDirectory : ProjectAnalysisException("projectRoot is not a directory")
     class NoSupportedProjects : ProjectAnalysisException("projectRoot contains no supported projects")
+    class SetupPyResolutionRejected : ProjectAnalysisException(
+        "project requires insecure setup.py resolution"
+    )
 }
 
 class ProjectAnalysisFailedException : IllegalStateException("Dependency analysis failed.")
@@ -73,7 +76,7 @@ class DependencyAnalyzer(
      */
     fun analyzeDependencies(
         projectRoot: Path,
-        packageManagerOptions: Map<String, Map<String, String>> = emptyMap(),
+        options: DependencyRequestOptions = DependencyRequestOptions(),
         force: Boolean = false
     ): AnalyzeResult {
         if (!projectRoot.exists()) {
@@ -86,18 +89,35 @@ class DependencyAnalyzer(
         }
 
         var analyzerConfig = AnalyzerConfiguration()
-        packageManagerOptions.forEach { (name, options) ->
-            options.forEach { (key, value) ->
+        options.packageManagerOptions.forEach { (name, opts) ->
+            opts.forEach { (key, value) ->
                 analyzerConfig = analyzerConfig.withPackageManagerOption(name, key, value)
             }
         }
+        // Secure-by-default: ORT's PipConfig default is `true`, so override it at our boundary so that
+        // setup.py execution is only permitted when the caller explicitly opts in (Invariant #24).
+        analyzerConfig = analyzerConfig.withPackageManagerOption(
+            "PIP",
+            "analyzeSetupPyInsecurely",
+            options.analyzeSetupPyInsecurely.toString()
+        )
 
-        val managedFiles = findProjectManagedFiles(projectRoot)
+        // Derive a single shared RepositoryConfiguration from the caller's excludes/includes and use the SAME
+        // instance for both managed-file discovery and analysis, so the same scope decision applies to both
+        // (Invariant #29 / single-scan). The instance flows into analyze via ManagedFileInfo.repositoryConfiguration.
+        val repositoryConfiguration = RepositoryConfiguration(
+            excludes = options.excludes,
+            includes = options.includes,
+        )
+
+        val managedFiles = findProjectManagedFiles(projectRoot, repositoryConfiguration)
 
         if (managedFiles.managedFiles.isEmpty()) {
             logger.warn("Dependency analysis found no supported projects under project root: {}", projectRoot)
             throw ProjectAnalysisException.NoSupportedProjects()
         }
+
+        rejectInsecureSetupPyIfNeeded(managedFiles, options)
 
         if (!force) {
             val cachedResult = cacheService.getCachedResult(managedFiles)
@@ -119,6 +139,28 @@ class DependencyAnalyzer(
         }
 
         return AnalyzeResult(cacheService.saveResult(managedFiles, ortResult), managedFiles)
+    }
+
+    /**
+     * Reject projects that require `setup.py` resolution when [options] has not explicitly opted into insecure
+     * analysis. The rejection is path-free (Invariant #24); the full path is logged server-side only.
+     */
+    private fun rejectInsecureSetupPyIfNeeded(
+        managedFiles: Analyzer.ManagedFileInfo,
+        options: DependencyRequestOptions,
+    ) {
+        if (options.analyzeSetupPyInsecurely) return
+
+        val requiresSetupPy = managedFiles.managedFiles.any { (_, files) ->
+            files.any { it.name == "setup.py" }
+        }
+        if (requiresSetupPy) {
+            logger.warn(
+                "Dependency analysis rejected insecure setup.py resolution for project root: {}",
+                managedFiles.absoluteProjectPath
+            )
+            throw ProjectAnalysisException.SetupPyResolutionRejected()
+        }
     }
 
     /**
@@ -152,7 +194,7 @@ class DependencyAnalyzer(
         return managedFilesCache.computeIfAbsent(projectRoot) {
             managedFilesCacheTestGate?.afterMissBeforeResolution(projectRoot)
             managedFilesResolutionCount++
-            now to findProjectManagedFiles(projectRoot)
+            now to findProjectManagedFiles(projectRoot, RepositoryConfiguration())
         }.second
     }
 
@@ -161,10 +203,13 @@ class DependencyAnalyzer(
     @Synchronized
     internal fun managedFilesResolutionCount(): Long = managedFilesResolutionCount
 
-    private fun findProjectManagedFiles(projectRoot: Path) = Analyzer(AnalyzerConfiguration()).findManagedFiles(
+    private fun findProjectManagedFiles(
+        projectRoot: Path,
+        repositoryConfiguration: RepositoryConfiguration,
+    ) = Analyzer(AnalyzerConfiguration()).findManagedFiles(
         absoluteProjectPath = projectRoot.toFile(), // ORT API requires java.io.File
         packageManagers = supportedPackageManagers(),
-        repositoryConfiguration = RepositoryConfiguration()
+        repositoryConfiguration = repositoryConfiguration
     )
 }
 

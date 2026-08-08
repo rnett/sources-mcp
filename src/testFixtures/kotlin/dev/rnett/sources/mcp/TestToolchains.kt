@@ -20,6 +20,49 @@ fun pythonInspectorAvailable(): Boolean = isToolAvailable("python-inspector", li
 fun npmToolchainAvailable(): Boolean =
     isToolAvailable(if (isWindowsOs()) "npm.cmd" else "npm", listOf("--version"))
 
+/**
+ * Probes for the Cargo (Rust) toolchain, which ORT's Cargo manager invokes via `cargo metadata`.
+ */
+fun cargoToolchainAvailable(): Boolean = isToolAvailable("cargo", listOf("--version"))
+
+/**
+ * Probes for Bazel, which ORT's Bazel manager requires (>= 7.0). Note Bazel also needs
+ * [buildozerAvailable] for some operations.
+ */
+fun bazelAvailable(): Boolean = isToolAvailable("bazel", listOf("--version"))
+
+/**
+ * Probes for buildozer, an optional Bazel helper ORT shells out to when rewriting BUILD files.
+ */
+fun buildozerAvailable(): Boolean = isToolAvailable("buildozer", listOf("-version"))
+
+/**
+ * Probes for Composer, which ORT's Composer manager requires (>= 1.5) via `composer checkVersion()`.
+ */
+fun composerAvailable(): Boolean = isToolAvailable("composer", listOf("--version"))
+
+/**
+ * Probes for nuget-inspector, ORT's managed inspector for the NuGet ecosystem.
+ */
+fun nugetInspectorAvailable(): Boolean = isToolAvailable("nuget-inspector", listOf("--help"))
+
+/**
+ * Probes for mix_sbom, ORT's managed inspector for the Mix (Elixir) ecosystem.
+ */
+fun mixSbomAvailable(): Boolean = isToolAvailable("mix_sbom", listOf("--help"))
+
+/**
+ * Probes for bombom, ORT's managed inspector for the Rebar3 (Erlang) ecosystem.
+ */
+fun bombomAvailable(): Boolean = isToolAvailable("bombom", listOf("--help"))
+
+/**
+ * Probes for the Dart SDK CLI (which provides `dart pub`), used by ORT's Pub manager.
+ * On Windows the launcher is `dart.bat`.
+ */
+fun dartAvailable(): Boolean =
+    isToolAvailable(if (isWindowsOs()) "dart.bat" else "dart", listOf("--version"))
+
 private fun isWindowsOs(): Boolean =
     System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 

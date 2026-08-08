@@ -48,6 +48,7 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testNpmIntegration() {
+        Assumptions.assumeTrue(npmToolchainAvailable(), "npm toolchain not available; skipping")
         val project = testProject(tempDir.resolve("npm-project")) {
             npm {
                 name("test-npm")
@@ -288,6 +289,7 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testCargoIntegration() {
+        Assumptions.assumeTrue(cargoToolchainAvailable(), "Cargo toolchain not available; skipping")
         val project = testProject(tempDir.resolve("cargo-project")) {
             cargo {
                 name("test-cargo")

@@ -61,6 +61,7 @@ class NormalizationIntegrationTest {
 
     @Test
     fun testNpmNormalization() = runTest {
+        Assumptions.assumeTrue(npmToolchainAvailable(), "npm toolchain not available; skipping")
         val projectDir = tempDir.resolve("npm-project")
         projectDir.createDirectories()
         writeNpmProject(projectDir, "test-npm", "lodash" to "4.17.21")
@@ -170,6 +171,7 @@ class NormalizationIntegrationTest {
 
     @Test
     fun testCargoNormalization() = runTest {
+        Assumptions.assumeTrue(cargoToolchainAvailable(), "Cargo toolchain not available; skipping")
         val projectDir = tempDir.resolve("cargo-project")
         projectDir.createDirectories()
         writeCargoProject(projectDir, "test-cargo", "serde" to "1.0.152")

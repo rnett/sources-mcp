@@ -78,6 +78,7 @@ class SourcesViewService(
         projectRoot: Path,
         scopes: Set<String> = emptySet(),
         mode: SyncMode = SyncMode.CACHED,
+        options: DependencyRequestOptions = DependencyRequestOptions(),
     ): SessionView {
         val cacheKey = ViewCacheKey.create(projectRoot, scopes)
         // Evict from in-memory cache only when analysis needs refreshing; REDOWNLOAD_SOURCES reuses cached analysis.
@@ -93,6 +94,7 @@ class SourcesViewService(
             }
             val analyzeResult = dependencyAnalyzer.analyzeDependencies(
                 projectRoot,
+                options = options,
                 force = mode == SyncMode.REFRESH_ANALYSIS || mode == SyncMode.FULL_REFRESH
             )
             val filteredPackages = scopeFilterService.filterPackagesByScopes(analyzeResult.result, scopes)

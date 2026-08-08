@@ -250,6 +250,62 @@ class CasGarbageCollectorTest {
     }
 
     @Test
+    fun testToolsTreeIsRootedAndRetainsNewestTwoVersionsPerTool() = runTest {
+        val env = SourcesMcpEnvironment(tempDir)
+        val toolDir = env.casDir.resolve(CasGarbageCollector.TOOLS_DIR_NAME).resolve("python-inspector")
+        // Four versions, N=2 retention must prune exactly the two oldest versions.
+        for (version in listOf("0.15.2", "0.15.1", "0.14.0", "0.13.0")) {
+            toolDir.resolve(version).resolve("os-arch").also { it.createDirectories() }
+        }
+        // An uncorrelated aged entry outside the tools tree still follows the normal reclamation rule.
+        val unrelated = agedEntry(env, "unrelated-entry")
+
+        val result = collector(env).collectGarbage()
+
+        assertEquals(CasGcStatus.RAN, result.status)
+        // The two newest versions are retained; the two oldest are pruned.
+        assertTrue(toolDir.resolve("0.15.2").exists())
+        assertTrue(toolDir.resolve("0.15.1").exists())
+        assertFalse(toolDir.resolve("0.14.0").exists())
+        assertFalse(toolDir.resolve("0.13.0").exists())
+        // The cas/tools tree itself and the tool directory must survive (rooted, never deleted wholesale).
+        assertTrue(env.casDir.resolve(CasGarbageCollector.TOOLS_DIR_NAME).exists())
+        assertTrue(toolDir.exists())
+        // The uncorrelated entry is reclaimed via the normal rule and counted separately.
+        assertFalse(unrelated.exists())
+        assertEquals(1, result.deletedEntries)
+        assertEquals(2, result.deletedToolVersions)
+    }
+
+    @Test
+    fun testToolsRetentionHonorsConfiguredVersionCountAndVersionOrdering() = runTest {
+        val env = SourcesMcpEnvironment(tempDir)
+        val toolDir = env.casDir.resolve(CasGarbageCollector.TOOLS_DIR_NAME).resolve("nuget-inspector")
+        // Newest-first ordering includes a `v`-prefixed version to exercise the version comparator.
+        for (version in listOf("v0.10.0", "v0.9.0", "0.8.0", "0.7.0")) {
+            toolDir.resolve(version).resolve("win-x64").also { it.createDirectories() }
+        }
+
+        // Retain only 1 version to assert the retention count is configurable and honors ordering.
+        val result = collector(env, retainedToolVersions = 1).collectGarbage()
+
+        assertTrue(toolDir.resolve("v0.10.0").exists())
+        assertFalse(toolDir.resolve("v0.9.0").exists())
+        assertFalse(toolDir.resolve("0.8.0").exists())
+        assertFalse(toolDir.resolve("0.7.0").exists())
+        assertEquals(3, result.deletedToolVersions)
+    }
+
+    @Test
+    fun testCompareVersionsOrdersNumericAndVPrefixedSegments() {
+        assertTrue(CasGarbageCollector.compareVersions("v0.10.0", "v0.9.0") > 0)
+        assertTrue(CasGarbageCollector.compareVersions("0.15.2", "0.15.1") > 0)
+        assertTrue(CasGarbageCollector.compareVersions("0.16.0", "0.15.9") > 0)
+        assertEquals(0, CasGarbageCollector.compareVersions("1.2.3", "v1.2.3"))
+        assertTrue(CasGarbageCollector.compareVersions("0.9.0", "0.15.2") < 0)
+    }
+
+    @Test
     fun testNormalizationWorkDirectoriesUseNormalReclamationRule() = runTest {
         val env = SourcesMcpEnvironment(tempDir)
         val aged = agedEntry(env, ".normalization-backup-old")
@@ -290,12 +346,14 @@ class CasGarbageCollectorTest {
         env: SourcesMcpEnvironment,
         enabled: Boolean = true,
         maxDeletions: Int = 200,
+        retainedToolVersions: Int = 2,
         maxManifestSizeBytes: Long = CasGarbageCollector.DEFAULT_MAX_MANIFEST_SIZE_BYTES,
     ) = CasGarbageCollector(
         env = env,
         enabled = enabled,
         minEntryAge = Duration.ofHours(1),
         maxDeletionsPerCycle = maxDeletions,
+        retainedToolVersions = retainedToolVersions,
         maxManifestSizeBytes = maxManifestSizeBytes,
         clock = clock,
     )

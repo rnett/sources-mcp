@@ -11,6 +11,7 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
+import java.util.Comparator
 import java.util.TreeSet
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
@@ -32,6 +33,7 @@ data class CasGcResult(
     val candidates: Int,
     val deletedEntries: Int,
     val deletedTempDirs: Int,
+    val deletedToolVersions: Int = 0,
     val failedDeletions: Int,
     val skippedEntries: Int,
     val status: CasGcStatus,
@@ -44,6 +46,7 @@ open class CasGarbageCollector(
     private val enabled: Boolean = parseEnabledFlag(System.getenv(SOURCES_CAS_GC_ENABLED)),
     private val minEntryAge: Duration = parseMinAgeHours(System.getenv(SOURCES_CAS_GC_MIN_AGE_HOURS)),
     private val maxDeletionsPerCycle: Int = 200,
+    private val retainedToolVersions: Int = 2,
     private val maxManifestSizeBytes: Long = DEFAULT_MAX_MANIFEST_SIZE_BYTES,
     private val clock: Clock = Clock.systemUTC(),
 ) {
@@ -53,6 +56,7 @@ open class CasGarbageCollector(
     init {
         require(!minEntryAge.isNegative) { "minEntryAge must not be negative" }
         require(maxDeletionsPerCycle >= 0) { "maxDeletionsPerCycle must not be negative" }
+        require(retainedToolVersions >= 0) { "retainedToolVersions must not be negative" }
         require(maxManifestSizeBytes >= 0) { "maxManifestSizeBytes must not be negative" }
     }
 
@@ -130,6 +134,11 @@ open class CasGarbageCollector(
             }
         }
 
+        // Invariant #30: root the cas/tools tree so its contents are never treated as
+        // unreferenced GC candidates (mirroring the views-manifest reference flow). The
+        // tools tree itself is never deleted wholesale; superseded versions are pruned below.
+        references += TOOLS_DIR_NAME
+
         val cutoff = clock.instant().minus(minEntryAge)
         val candidates = Files.list(env.casDir).use { stream ->
             stream.filter { entry ->
@@ -184,6 +193,11 @@ open class CasGarbageCollector(
             }
         }
 
+        val toolsDeleted = pruneOldToolVersions(
+            casDir = env.casDir,
+            budget = maxDeletionsPerCycle - (deletedEntries + deletedTempDirs),
+        )
+
         return result(
             status = CasGcStatus.RAN,
             scannedViews = scannedViews,
@@ -191,9 +205,58 @@ open class CasGarbageCollector(
             candidates = candidates.size,
             deletedEntries = deletedEntries,
             deletedTempDirs = deletedTempDirs,
+            deletedToolVersions = toolsDeleted,
             failedDeletions = failedDeletions,
             skippedEntries = skippedEntries,
         )
+    }
+
+    private suspend fun pruneOldToolVersions(casDir: Path, budget: Int): Int {
+        if (budget <= 0) return 0
+        val toolsDir = casDir.resolve(TOOLS_DIR_NAME)
+        if (!toolsDir.isDirectory()) return 0
+
+        var deleted = 0
+        val toolDirs = Files.list(toolsDir).use { stream ->
+            stream.filter { it.isDirectory() }.toList()
+        }
+        for (toolDir in toolDirs) {
+            if (deleted >= budget) break
+            val versionDirs = Files.list(toolDir).use { stream ->
+                stream.filter { it.isDirectory() }.toList()
+            }
+            if (versionDirs.size <= retainedToolVersions) continue
+
+            val versionOrder = Comparator<Path> { a, b -> compareVersions(a.name, b.name) }
+            val superseded = versionDirs
+                .sortedWith(versionOrder.reversed())
+                .drop(retainedToolVersions)
+
+            for (versionDir in superseded) {
+                if (deleted >= budget) break
+                try {
+                    val removed = FileLockManager.withLockSuspendOrNull(
+                        env.locksDir.resolve("${toolDir.name}-${versionDir.name}.tool.lock")
+                    ) {
+                        if (!versionDir.exists()) {
+                            false
+                        } else {
+                            versionDir.deleteRecursively()
+                            true
+                        }
+                    }
+                    if (removed == true) {
+                        deleted++
+                        logger.debug("Pruned superseded tool version: ${toolDir.name}/${versionDir.name}")
+                    }
+                } catch (exception: IOException) {
+                    logger.warn("Failed to prune tool version ${toolDir.name}/${versionDir.name}; will retry next cycle", exception)
+                } catch (exception: CancellationException) {
+                    throw exception
+                }
+            }
+        }
+        return deleted
     }
 
     private fun result(
@@ -203,6 +266,7 @@ open class CasGarbageCollector(
         candidates: Int = 0,
         deletedEntries: Int = 0,
         deletedTempDirs: Int = 0,
+        deletedToolVersions: Int = 0,
         failedDeletions: Int = 0,
         skippedEntries: Int = 0,
         reason: String? = null,
@@ -212,18 +276,20 @@ open class CasGarbageCollector(
         candidates = candidates,
         deletedEntries = deletedEntries,
         deletedTempDirs = deletedTempDirs,
+        deletedToolVersions = deletedToolVersions,
         failedDeletions = failedDeletions,
         skippedEntries = skippedEntries,
         status = status,
         reason = reason,
     ).also {
         logger.info(
-            "CAS garbage collection: views={} referenced={} candidates={} deleted={} tempDeleted={} failed={} skipped={} reason={}",
+            "CAS garbage collection: views={} referenced={} candidates={} deleted={} tempDeleted={} toolVersionsPruned={} failed={} skipped={} reason={}",
             it.scannedViews,
             it.referencedKeys,
             it.candidates,
             it.deletedEntries,
             it.deletedTempDirs,
+            it.deletedToolVersions,
             it.failedDeletions,
             it.skippedEntries,
             it.reason ?: it.status.name,
@@ -234,6 +300,7 @@ open class CasGarbageCollector(
         const val SOURCES_CAS_GC_ENABLED: String = "SOURCES_CAS_GC_ENABLED"
         const val SOURCES_CAS_GC_MIN_AGE_HOURS: String = "SOURCES_CAS_GC_MIN_AGE_HOURS"
         const val DEFAULT_MAX_MANIFEST_SIZE_BYTES: Long = 10L * 1024 * 1024
+        const val TOOLS_DIR_NAME: String = "tools"
         private const val DEFAULT_MIN_AGE_HOURS = 24L
         private const val MAX_MIN_AGE_HOURS = 8760L
         private val logger = LoggerFactory.getLogger(CasGarbageCollector::class.java)
@@ -254,6 +321,31 @@ open class CasGarbageCollector(
                 return Duration.ofHours(DEFAULT_MIN_AGE_HOURS)
             }
             return Duration.ofHours(hours)
+        }
+
+        internal fun compareVersions(a: String, b: String): Int {
+            val segA = versionSegments(a)
+            val segB = versionSegments(b)
+            val common = minOf(segA.size, segB.size)
+            for (i in 0 until common) {
+                val cmp = compareVersionSegment(segA[i], segB[i])
+                if (cmp != 0) return cmp
+            }
+            return segA.size.compareTo(segB.size)
+        }
+
+        private fun versionSegments(version: String): List<String> {
+            val trimmed = version.trimStart('v', 'V')
+            return trimmed.split('.', '-')
+        }
+
+        private fun compareVersionSegment(a: String, b: String): Int {
+            val aNum = a.toLongOrNull()
+            val bNum = b.toLongOrNull()
+            if (aNum != null && bNum != null) return aNum.compareTo(bNum)
+            if (aNum != null) return -1
+            if (bNum != null) return 1
+            return a.compareTo(b, ignoreCase = true)
         }
 
         internal fun referencedChildName(casDir: Path, casKey: String): String? {
