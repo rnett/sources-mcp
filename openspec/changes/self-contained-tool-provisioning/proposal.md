@@ -29,25 +29,23 @@ The earlier hybrid direction bundled only the small pure-wheel `python-inspector
 - Provisioning is simply **ensuring the binary is on `PATH` before `Analyzer.findManagedFiles`/`analyze` runs**. ORT keeps doing version checking (`getVersionRequirement`), `PATH` lookup, the `python-inspector` double-run, and `requireSuccess` — we do not re-implement any of that.
 - `DependencyAnalyzer` prepends the provisioned `cas/tools/<tool>/<version>/<os-arch>` directories to the `PATH` environment map seen by ORT's `ProcessCapture` (mutating the env map passed to the `PackageManager`, never the global `PATH`).
 
-### 3. Analyzer Plumbing Fix (from the foundations change)
-- **Configuration Passthrough**: `DependencyAnalyzer` accepts the caller's `RepositoryConfiguration` (derived once from `AnalyzerConfiguration`'s excludes/includes) and passes the same instance to both `findManagedFiles` and `analyze`, removing the hard-coded `RepositoryConfiguration()`/`AnalyzerConfiguration()` in `findProjectManagedFiles` (`DependencyAnalyzer.kt:164-168`).
-- **Unified Scan**: the caller's `AnalyzerConfiguration` (including includes/excludes) is passed through to the ORT analysis, restoring the single-scan requirement (#29).
-- **Secure Defaults**: `analyzeSetupPyInsecurely` becomes a `DependencyRequestOptions` flag, defaulting to `false` (secure), mapped to `AnalyzerConfiguration.withPackageManagerOption("PIP", "analyzeSetupPyInsecurely", ...)` via `DependencyAnalyzer`.
+### 3. Dependency Analysis Plumbing (provided by `dependency-analysis-foundations`)
+This change no longer owns the dependency-analysis options/configuration plumbing. The `DependencyRequestOptions` data class, the single shared `RepositoryConfiguration`/`AnalyzerConfiguration` passthrough (single-scan, #29), and the secure-by-default `analyzeSetupPyInsecurely` flag (with the path-free `SetupPyResolutionRejected` gate) are owned by the unblocked `dependency-analysis-foundations` change, which this change depends on. This change builds on that plumbing for its `PATH` augmentation (`DependencyAnalyzer` forwards the caller's options and reuses the single shared scan) but does not own it.
 
-### 4. Dev-Scope Foundations (from the foundations change)
+### 4. Dev-Scope Foundations
 - **Pattern Table**: a documented mapping of common "dev" scope patterns across ecosystems (NPM, Gradle, Maven) for consistent filtering. Pip has no stable `devDependencies`-style named scope; Pip dev handling is via inspector markers/extras, not a named scope.
 - **Fixtures**: standardized test fixtures for these ecosystems verifying that dev-scopes are correctly identified and isolated. Pip dev-scope isolation is verified only through explicit extras/markers fixtures, not through a named (non-existent) Pip scope.
 
 ## Scope
 
-- **In scope**: the five helpers `python-inspector` (0.15.2), `nuget-inspector` (v0.10.0), `mix_sbom` (v0.10.0), `bombom` (v1.1.1), `buildozer` (buildtools v8.x); `ToolProvisioner` + `ToolCatalog`; `DependencyAnalyzer` PATH augmentation; analyzer configuration passthrough + secure `analyzeSetupPyInsecurely`; dev-scope pattern table + fixtures; GC roots for `cas/tools`; unit/integration tests; `docs/tools/*.md` metadata sync; `tools` and `dependency-analysis` spec deltas.
+- **In scope**: the five helpers `python-inspector` (0.15.2), `nuget-inspector` (v0.10.0), `mix_sbom` (v0.10.0), `bombom` (v1.1.1), `buildozer` (buildtools v8.x); `ToolProvisioner` + `ToolCatalog`; `DependencyAnalyzer` PATH augmentation (built on the `dependency-analysis-foundations` plumbing this change depends on); dev-scope pattern table + fixtures; GC roots for `cas/tools`; unit/integration tests; `docs/tools/*.md` metadata sync; `tools` spec delta.
 - **Out of scope**: bundling native toolchains (go, cargo, node, etc.) — those remain documented `setup-*` prerequisites; any other ecosystem tooling.
 
 ## Non-Goals
 
 - No bundling of any native binary into the `shadowJar` (Vendor-Free #31 preserved) — including `python-inspector`.
 - No modification of ORT itself.
-- No new MCP tool arguments — provisioning is internal plumbing (the only new `DependencyRequestOptions` field is `analyzeSetupPyInsecurely`).
+- No new MCP tool arguments — provisioning is internal plumbing (the `DependencyRequestOptions` and secure `analyzeSetupPyInsecurely` surface are owned by `dependency-analysis-foundations`).
 - No support beyond the five listed helpers.
 
 ## Capabilities
@@ -55,9 +53,9 @@ The earlier hybrid direction bundled only the small pure-wheel `python-inspector
 ### New Capabilities
 - `tool-provisioning`: Self-contained helper-tool provisioning — the `ensure()` contract, `cas/tools/<tool>/<version>/<os-arch>` layout, GC rooting, and offline behavior.
 
-### Modified Capabilities
-- `dependency-analysis`: ORT analysis provisions helper binaries on demand (Pip, NuGet, Mix, Rebar3, Bazel) instead of failing when they are absent from `PATH`; the caller's `AnalyzerConfiguration`/`RepositoryConfiguration` is threaded through the whole pipeline (single-scan, #29); `analyzeSetupPyInsecurely` defaults to secure (`false`).
+### Dependency (provided by `dependency-analysis-foundations`)
+- The `dependency-analysis` options/configuration plumbing (`DependencyRequestOptions`, the single shared `RepositoryConfiguration`/`AnalyzerConfiguration` passthrough, secure-by-default `analyzeSetupPyInsecurely`) is owned by and inherited from the unblocked `dependency-analysis-foundations` change, declared in `depends_on`.
 
 ## Impact
 
-~+0MB to the `shadowJar` (nothing is bundled). First use of a helper downloads ~0.1–58MB into `cas/tools` (network required); subsequent uses are cache hits. The published artifact stays vendor-free (#31), and the CAS tools cache is bounded by garbage collection (N versions per tool, #30). The change is an internal infrastructure and plumbing update; it preserves existing MCP tool signatures but improves their correctness and stability, and adds the `analyzeSetupPyInsecurely` opt-in.
+~+0MB to the `shadowJar` (nothing is bundled). First use of a helper downloads ~0.1–58MB into `cas/tools` (network required); subsequent uses are cache hits. The published artifact stays vendor-free (#31), and the CAS tools cache is bounded by garbage collection (N versions per tool, #30). The change is an internal infrastructure update; it preserves existing MCP tool signatures but improves their correctness and stability by provisioning helper tools on demand.

@@ -8,11 +8,11 @@
 # self-contained-pip-and-dev-scope-foundations (Phase 1, pip bundling) and
 # self-contained-inspectors (Phase 2, lazy CAS for the other four) changes.
 #
-# This change is the ROOT of the unified no-tiers program and the prerequisite for
-# build-provenance-supplement: it owns the AnalyzerConfiguration/RepositoryConfiguration
-# passthrough, the DependencyRequestOptions data class, and the secure-by-default
-# analyzeSetupPyInsecurely flag that build-provenance-supplement builds on.
-# Explicitly root: depends_on: [] (no self-dependency).
+# The shared dependency-analysis plumbing (DependencyRequestOptions, the single shared
+# RepositoryConfiguration/AnalyzerConfiguration passthrough, and the secure-by-default
+# analyzeSetupPyInsecurely flag) was SPLIT OUT into the unblocked
+# dependency-analysis-foundations change, which this change now depends on. This change
+# is the pure tool-provisioning feature: unified lazy CAS for the five ORT helper binaries.
 #
 # BLOCKED (2026-08-08): This change requires injecting a per-call PATH/tool-resolution
 # override into ORT 92 subprocesses so the provisioned helper tools (python-inspector,
@@ -30,6 +30,6 @@ title: Self-contained tool provisioning — unified lazy CAS for python-inspecto
 status: blocked
 priority: high
 tags: [infrastructure, tools, provisioning]
-capabilities: [tool-provisioning, dependency-analysis]
+capabilities: [tool-provisioning]
 skip_specs: false
-depends_on: []
+depends_on: [dependency-analysis-foundations]

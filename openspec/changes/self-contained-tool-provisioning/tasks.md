@@ -2,7 +2,7 @@
 
 The tasks are grouped into phases. Each phase must be verified before proceeding to the next.
 
-> Sequencing: this change is the ROOT of the unified no-tiers program. It is the prerequisite for `build-provenance-supplement`, which builds on the `DependencyAnalyzer` configuration plumbing (`DependencyAnalyzer.kt` `findManagedFiles`/`analyze`) and the `DependencyRequestOptions` data class introduced here; the dependency is declared in `build-provenance-supplement/.openspec.yaml` `depends_on`. This change collapses the previous `self-contained-pip-and-dev-scope-foundations` and `self-contained-inspectors` changes; all five helper tools are provisioned lazily and nothing is bundled into the `shadowJar`. The existing `TestToolchains.kt` probes (go, python-inspector, npm, cargo, bazel, buildozer, composer, nuget-inspector, mix_sbom, bombom, dart) gate integration tests with `assumeTrue` SKIP semantics and MUST be kept; this change adds mocked-HTTP provisioning probes for all five helpers, still SKIP-not-FAIL.
+> Sequencing: this change is the unified no-tiers tool-provisioning feature. It is NOT the root of the program: the shared dependency-analysis plumbing (`DependencyRequestOptions`, the config passthrough) is owned by the unblocked `dependency-analysis-foundations` change, which this change (and `build-provenance-supplement`) declare in `depends_on`. This change collapses the previous `self-contained-pip-and-dev-scope-foundations` and `self-contained-inspectors` changes; all five helper tools are provisioned lazily and nothing is bundled into the `shadowJar`. The existing `TestToolchains.kt` probes (go, python-inspector, npm, cargo, bazel, buildozer, composer, nuget-inspector, mix_sbom, bombom, dart) gate integration tests with `assumeTrue` SKIP semantics and MUST be kept; this change adds mocked-HTTP provisioning probes for all five helpers, still SKIP-not-FAIL.
 
 ## 1. ToolCatalog + ORT PATH Augmentation Shim
 
@@ -23,12 +23,11 @@ The tasks are grouped into phases. Each phase must be verified before proceeding
 - [ ] 3.1 Wire `ToolProvisioner` into `DependencyAnalyzer` at the wiring point (`DependencyAnalyzer.kt:173-178`, `supportedPackageManagers()` / `findProjectManagedFiles` path): before `Analyzer.findManagedFiles`/`analyze` runs, `ensure()` the five helpers and prepend the provisioned `cas/tools/<tool>/<version>/<os-arch>` directories to the `PATH` entry of the environment map passed to ORT's `PackageManager`/`ProcessCapture` (mutate the per-call env map, never the global `PATH`).
 - [ ] 3.2 Server bootstrap wiring per the Server Bootstrap Rule (#13) — register the provisioning seam in `SourcesMcpServer.connect` or cover it with an MCP-protocol integration test.
 
-## 4. Analyzer Configuration Plumbing + Dev-Scope Fixtures
+## 4. Dev-Scope Fixtures
 
-- [ ] 4.1 Refactor `DependencyAnalyzer` Configuration Passthrough: accept the caller's `AnalyzerConfiguration` and a single shared `RepositoryConfiguration` instance; derive `RepositoryConfiguration` once from the provided `AnalyzerConfiguration`'s excludes/includes and pass the same instance to BOTH `findManagedFiles` and `analyze` (Invariant #29). Remove the hard-coded `Analyzer(AnalyzerConfiguration())` and `RepositoryConfiguration()` in `findProjectManagedFiles` (`DependencyAnalyzer.kt:164-168`).
-- [ ] 4.2 Implement `analyzeSetupPyInsecurely` flag on `DependencyRequestOptions` (default `false`), mapped via `withPackageManagerOption("PIP", "analyzeSetupPyInsecurely", ...)` in `DependencyAnalyzer`; reject (path-free) any project requiring `setup.py` resolution when the flag is `false`.
-- [ ] 4.3 Verify Single-Scan Invariant (both paths): test that `findManagedFiles` is called exactly once per synchronization request, including when `check_dependencies` (via `resolveManagedFilesCached` / `BoundedLruCache`) precedes `sync` and when `sync` calls `analyzeDependencies` directly.
-- [ ] 4.4 Implement Dev-Scope Pattern Table (NPM: `devDependencies`; Gradle: `test*`/`developmentOnly`/`testFixtures*`; Maven: `test`/`provided`/`system`; Pip: no named scope — extras/markers only) and create multi-ecosystem fixtures (NPM, Gradle, Maven) plus a Pip extras/markers fixture; verify dev-scope isolation behavior.
+> The analyzer configuration/single-scan plumbing tasks that previously sat in this section (4.1–4.3) now live in the unblocked `dependency-analysis-foundations` change; this change depends on that plumbing. Only the dev-scope work remains below.
+
+- [ ] 4.1 Implement Dev-Scope Pattern Table (NPM: `devDependencies`; Gradle: `test*`/`developmentOnly`/`testFixtures*`; Maven: `test`/`provided`/`system`; Pip: no named scope — extras/markers only) and create multi-ecosystem fixtures (NPM, Gradle, Maven) plus a Pip extras/markers fixture; verify dev-scope isolation behavior.
 
 ## 5. CasGarbageCollector Roots + Unit Tests
 
@@ -45,5 +44,5 @@ The tasks are grouped into phases. Each phase must be verified before proceeding
 
 ## 8. Spec Delta + Validation
 
-- [ ] 8.1 Finalize `specs/tools/spec.md` (lazy provisioning) and `specs/dependency-analysis/spec.md` (single-scan, secure `analyzeSetupPyInsecurely`, dev-scope mapping) deltas; run `openspec validate self-contained-tool-provisioning`.
-- [ ] 8.2 Run `openspec validate build-provenance-supplement` (its `depends_on` now points here) and `./gradlew test integrationTest` to ensure no regressions.
+- [ ] 8.1 Finalize `specs/tools/spec.md` (lazy provisioning) and `specs/dependency-analysis/spec.md` (dev-scope mapping) deltas; run `openspec validate self-contained-tool-provisioning`.
+- [ ] 8.2 Run `openspec validate build-provenance-supplement` (its `depends_on` points to `dependency-analysis-foundations`, not here) and `./gradlew test integrationTest` to ensure no regressions.

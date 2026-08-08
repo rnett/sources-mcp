@@ -1,6 +1,6 @@
 # Tasks: Build Provenance Supplement
 
-> Sequencing: this change depends on `self-contained-tool-provisioning` (its `DependencyRequestOptions` data class and `AnalyzerConfiguration` passthrough). Land that change first; reconcile the shared `dependency-analysis` spec deltas before syncing/archiving either.
+> Sequencing: this change depends on `dependency-analysis-foundations` for the dependency-analysis options/config plumbing (`DependencyRequestOptions` and the `AnalyzerConfiguration` passthrough it relies on) and is decoupled from the (blocked) `self-contained-tool-provisioning` tool-provisioning feature. Reconcile the shared `dependency-analysis` spec deltas before syncing/archiving either.
 
 ## 1. Analysis Framework Expansion
 

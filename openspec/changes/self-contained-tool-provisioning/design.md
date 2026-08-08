@@ -4,7 +4,7 @@
 
 ORT 92.0.0 (`gradle/libs.versions.toml:32`) resolves 29 active package managers (after the `Unmanaged` filter in `DependencyAnalyzer.supportedPackageManagers()`, `DependencyAnalyzer.kt:177-178`). Five helper binaries are external to the JVM and are not guaranteed on the host: `python-inspector` (Pip), `nuget-inspector` (NuGet), `mix_sbom` (Mix), `bombom` (Rebar3), and `buildozer` (Bazel). ORT has no auto-download for these five and no tool-path knob in `AnalyzerConfiguration`.
 
-This change collapses the previous `self-contained-pip-and-dev-scope-foundations` (Phase 1: bundled `python-inspector`) and `self-contained-inspectors` (Phase 2: lazy CAS for the other four) changes into a single unified change. Per the user decision all five tools are provisioned lazily through one `ToolProvisioner` + `ToolCatalog`; bundling is removed entirely. The analyzer plumbing and dev-scope work from the foundations change is folded in unchanged, because it is prerequisite surface for `build-provenance-supplement` (which declares `depends_on: [self-contained-tool-provisioning]`).
+This change collapses the previous `self-contained-pip-and-dev-scope-foundations` (Phase 1: bundled `python-inspector`) and `self-contained-inspectors` (Phase 2: lazy CAS for the other four) changes into a single unified change. Per the user decision all five tools are provisioned lazily through one `ToolProvisioner` + `ToolCatalog`; bundling is removed entirely. The shared dependency-analysis options/configuration plumbing (`DependencyRequestOptions`, the single shared `RepositoryConfiguration`/`AnalyzerConfiguration` passthrough, secure-by-default `analyzeSetupPyInsecurely`) is now owned by the unblocked `dependency-analysis-foundations` change, which this change depends on and `build-provenance-supplement` also depends on (its `depends_on` is `[dependency-analysis-foundations]`, not this change).
 
 ## Goals / Non-Goals
 
@@ -13,7 +13,7 @@ This change collapses the previous `self-contained-pip-and-dev-scope-foundations
 - Provide a single verified, atomic, race-free provisioning path (allowlisted host, SHA256, file lock) shared by all five helpers.
 - Rely on ORT as much as possible: version check (`getVersionRequirement`), `PATH` lookup, the `python-inspector` double-run, and `requireSuccess` stay in ORT; the custom layer only augments `PATH` before ORT runs.
 - Keep the `shadowJar` at ~+0MB and the repository vendor-free (#31).
-- Restore the single-scan invariant (#29) via `AnalyzerConfiguration`/`RepositoryConfiguration` passthrough, and make `analyzeSetupPyInsecurely` secure-by-default.
+- Build on the `dependency-analysis-foundations` plumbing (single-scan #29, secure-by-default `analyzeSetupPyInsecurely`), which this change depends on.
 - Root the `cas/tools` tree in `CasGarbageCollector` so provisioned binaries are retained and bounded.
 
 **Non-Goals:**
@@ -77,18 +77,9 @@ Failure (network, checksum mismatch, unsupported OS) → typed, path-free error 
 
 `DependencyAnalyzer` is the single wiring point (`DependencyAnalyzer.kt:173-178` — `supportedPackageManagers()` and the `findProjectManagedFiles` path). Before any `Analyzer.findManagedFiles`/`analyze` call runs, `DependencyAnalyzer` invokes `ToolProvisioner.ensure()` for each of the five helpers that is reachable from the project (all five are provisioned unconditionally on the analysis path — the catalog is small and `ensure()` is a cheap CAS/PATH probe when already present), then prepends the returned directories to the `PATH` entry of the environment map passed to ORT's `PackageManager`/`ProcessCapture`. The global `PATH` is never mutated; the augmentation is scoped to the analysis call. Invariant #13: the provisioning seam is wired in the server bootstrap (`SourcesMcpServer.connect`) or covered by an MCP-protocol integration test.
 
-### Analyzer Configuration Passthrough (Invariants #27, #29)
+### Dependency Analysis Plumbing (owned by `dependency-analysis-foundations`)
 
-ORT 92 threads both `config.excludes`/`config.includes` and `RepositoryConfiguration` through `Analyzer.findManagedFiles` and `Analyzer.analyze`. `RepositoryConfiguration` carries the project-level excludes/includes/paths/options and MUST be shared between the two calls so the same scope-filtering decision applies to discovery and resolution (Invariant #29).
-
-`DependencyAnalyzer` SHALL accept the `repositoryConfiguration` as an explicit parameter (or derive it once from the supplied `AnalyzerConfiguration`'s `excludes`/`includes` via the same instance), and SHALL pass that same `RepositoryConfiguration` instance to BOTH `findManagedFiles` and `analyze`. It MUST NOT instantiate default `RepositoryConfiguration()`/`AnalyzerConfiguration()` objects internally (`DependencyAnalyzer.kt` `findProjectManagedFiles` currently does this and SHALL be removed). The flow of excludes/includes is `DependencyRequestOptions.excludes/includes -> AnalyzerConfiguration -> RepositoryConfiguration` (shared instance).
-
-### Secure Setup.py Analysis (Invariant #24)
-
-Running `setup.py` is inherently insecure. The `analyzeSetupPyInsecurely` option SHALL be defined on `DependencyRequestOptions`, defaulting to `false` (secure). `DependencyAnalyzer` SHALL map it to the ORT PIP package-manager option via `withPackageManagerOption("PIP", "analyzeSetupPyInsecurely", ...)`. ORT's `PipConfig` default is `true`; this change overrides that default to `false` at our `DependencyRequestOptions` boundary so secure-by-default is enforced without trusting ORT's built-in default.
-
-- If `false` (default), and a project requires `setup.py` execution for dependency resolution, the analyzer SHALL reject it with a path-free typed error (a `ProjectAnalysisException` subclass / `ProjectAnalysisFailedException` mapping to the `ANALYSIS_FAILED` MCP error code), and SHALL NOT execute arbitrary Python.
-- If `true`, the analyzer proceeds, acknowledging the risk.
+This change does NOT own the dependency-analysis options/configuration plumbing. The `DependencyRequestOptions` data class, the single shared `RepositoryConfiguration`/`AnalyzerConfiguration` passthrough (Invariants #27, #29), and the secure-by-default `analyzeSetupPyInsecurely` flag (with the path-free `SetupPyResolutionRejected` gate, Invariant #24) are owned by the unblocked `dependency-analysis-foundations` change (see its `design.md` and `specs/dependency-analysis/spec.md`), which this change declares in `depends_on`. This change only reuses that plumbing: the `DependencyAnalyzer` integration point forwards the caller's options and reuses the single shared `RepositoryConfiguration` scan for its `PATH` augmentation; it adds no new `findManagedFiles`/`analyze` configuration ownership.
 
 ### Dev-Scope Pattern Mapping
 
@@ -145,7 +136,7 @@ All client-visible errors are path-free; full paths appear only in server-side l
 - **#21 Coroutine Context**: all blocking calls wrapped in `withContext(Dispatchers.IO)`.
 - **#24 Error Sanitization**: client-visible errors are path-free.
 - **#25 Cancellation Propagation**: `CancellationException` re-thrown in every `catch`.
-- **#27 Spec-Signature Parity**: all modified method signatures in the analysis service are reflected in the corresponding spec deltas.
-- **#29 Single-Scan**: the lazy reconfiguration in `DependencyAnalyzer` is removed, ensuring only one `findManagedFiles` call per sync, sharing `RepositoryConfiguration` with `analyze`.
+- **#27 Spec-Signature Parity**: legacy flag — the analysis-service spec signatures are now owned by `dependency-analysis-foundations` (see its `specs/dependency-analysis/spec.md`); no modified analysis signatures remain in this change.
+- **#29 Single-Scan**: inherited from `dependency-analysis-foundations` — this change's `PATH` augmentation reuses the single shared `RepositoryConfiguration` scan and adds no `findManagedFiles` call.
 - **#30 Cache Boundedness**: resolved-path cache bounded (16 LRU / 24h TTL); on-disk tools tree bounded by GC retention.
 - **#31 Vendor-Free Workspace**: no helper binaries are vendored into the repository (bundling removed); provisioning downloads to CAS at runtime.

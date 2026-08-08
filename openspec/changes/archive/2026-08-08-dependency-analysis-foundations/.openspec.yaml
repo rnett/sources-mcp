@@ -1,0 +1,25 @@
+# Change metadata for dependency-analysis-foundations.
+#
+# This change owns the already-landed dependency-analysis plumbing that was previously
+# owned by (and split out of) the blocked self-contained-tool-provisioning change:
+# the DependencyRequestOptions data class, the single shared
+# RepositoryConfiguration/AnalyzerConfiguration passthrough, the secure-by-default
+# analyzeSetupPyInsecurely flag (with the SetupPyResolutionRejected gate), and the
+# SourcesViewService options passthrough.
+#
+# It is the UNBLOCKED root prerequisite: build-provenance-supplement (Phase 1) and
+# self-contained-tool-provisioning both depend on it. build-provenance-supplement and
+# self-contained-tool-provisioning declare depends_on: [dependency-analysis-foundations].
+#
+# The plumbing is implemented in committed production code and this change is a
+# spec/ownership reorganization, not new implementation. Exact source:line citations
+# are recorded in design.md. No status: field (implicit draft / unblocked).
+id: dependency-analysis-foundations
+name: dependency-analysis-foundations
+description: Dependency analysis options and configuration plumbing — DependencyRequestOptions, single shared RepositoryConfiguration/AnalyzerConfiguration passthrough, secure-by-default setup.py analysis, and the view-service options passthrough.
+title: Dependency analysis foundations — options and configuration plumbing
+priority: high
+tags: [infrastructure, dependency-analysis, options]
+capabilities: [dependency-analysis]
+skip_specs: false
+depends_on: []

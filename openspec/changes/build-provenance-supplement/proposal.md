@@ -37,7 +37,7 @@ Due to the complexity of transitive build-dependency resolution in ORT, implemen
 
 ### 5. Cross-Proposal Sequencing
 
-This change is sequenced after the `self-contained-tool-provisioning` change: it depends on that change's `DependencyRequestOptions` data class and `AnalyzerConfiguration` passthrough, and reuses the same `DependencyAnalyzer` plumbing (no parallel divergence at `DependencyAnalyzer.kt:164-168`). The two changes' `dependency-analysis` spec deltas and `ViewManifest` evolution are reconciled before either is synced/archived.
+This change depends on `dependency-analysis-foundations` (the unblocked change owning the `DependencyRequestOptions` data class and the `AnalyzerConfiguration`/`RepositoryConfiguration` pass-through plumbing, including secure-by-default setup.py analysis) for the dependency-analysis options/config plumbing. It is decoupled from the `self-contained-tool-provisioning` (blocked tool-provisioning) feature — `depends_on: [dependency-analysis-foundations]`, not on that blocked change. It reuses the same `DependencyAnalyzer` plumbing (no parallel divergence at `DependencyAnalyzer.kt:164-168`). The two changes' `dependency-analysis` spec deltas and `ViewManifest` evolution are reconciled before either is synced/archived.
 
 ## Capabilities
 

@@ -1,14 +1,17 @@
 # Change metadata for build-provenance-supplement.
 #
-# depends_on records the cross-proposal sequencing contract (architect §4/§7): this change
-# MUST be implemented after self-contained-tool-provisioning because it depends on that
-# change's AnalyzerConfiguration/RepositoryConfiguration passthrough and its
-# DependencyRequestOptions data class (and the secure-by-default analyzeSetupPyInsecurely
-# flag). The unified tool-provisioning change owns the base plumbing; this change builds on
-# it (adds includeBuildProvenance and isSupplementary), so it declares the dependency on it.
+# depends_on: [dependency-analysis-foundations]. This change depends on the unblocked
+# dependency-analysis-foundations change, which owns the DependencyRequestOptions data class
+# and the config plumbing (the single shared RepositoryConfiguration/AnalyzerConfiguration
+# passthrough, the secure analyzeSetupPyInsecurely/SetupPyResolutionRejected path, and the
+# SourcesViewService options passthrough). It is NOT gated on the blocked
+# self-contained-tool-provisioning change (oss-review-toolkit/ort#12279). Phase 1 (direct-
+# artifact discovery, tasks §1–§5) is independent of ORT. Phase 2 remains gated on a
+# separate upstream ORT `buildscript:`-scope change (see NOTES-ORT-PR.md) — a distinct
+# blocker from the tool-provisioning PATH seam.
 name: build-provenance-supplement
 description: Supplementary build-time provenance for build plugins and Maven extensions.
 priority: high
 tags: [infrastructure, provenance, build]
 skip_specs: false
-depends_on: [self-contained-tool-provisioning]
+depends_on: [dependency-analysis-foundations]

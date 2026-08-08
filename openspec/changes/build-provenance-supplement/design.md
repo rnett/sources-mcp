@@ -6,7 +6,7 @@ The project currently captures primary dependencies via ORT. However, build-time
 
 Phase 1 focuses on "direct-artifact a-priori" discovery to avoid the complexity of full transitive resolution without impacting ORT core. Phase 2 will move this into ORT via a dedicated PR.
 
-This change is sequenced after the `self-contained-tool-provisioning` change: it depends on that change's `AnalyzerConfiguration` passthrough (which restores the caller's configuration to `findManagedFiles`/`analyze`) and its `DependencyRequestOptions` parameter data class. The supplementary services MUST NOT diverge from the tool-provisioning change's plumbing at `DependencyAnalyzer.kt:164-168` (the analyzer must keep translating the caller's options and reuse the single shared scan). Both changes modify the `dependency-analysis` spec and the `ViewManifest`/`DependencyAnalyzer` surfaces; their specs and validation must be reconciled before either is synced/archived.
+This change depends on `dependency-analysis-foundations` (the unblocked change owning the `AnalyzerConfiguration`/`RepositoryConfiguration` passthrough, which restores the caller's configuration to `findManagedFiles`/`analyze`, the `DependencyRequestOptions` parameter data class, and secure-by-default setup.py analysis) for its dependency-analysis options/config plumbing. It is decoupled from the `self-contained-tool-provisioning` (blocked tool-provisioning) feature — `depends_on: [dependency-analysis-foundations]`, not on that blocked change, so Phase 1 is not gated on it. The supplementary services MUST NOT diverge from the shared plumbing at `DependencyAnalyzer.kt:164-168` (the analyzer must keep translating the caller's options and reuse the single shared scan). Both changes modify the `dependency-analysis` spec and the `ViewManifest`/`DependencyAnalyzer` surfaces; their specs and validation must be reconciled before either is synced/archived.
 
 ## Goals
 
@@ -14,7 +14,7 @@ This change is sequenced after the `self-contained-tool-provisioning` change: it
 - Isolate these from primary dependencies via synthetic scopes.
 - Ensure I/O safety and performance (bounded concurrency, timeout).
 - Maintain the `findManagedFiles()` single-scan invariant.
-- Sequence correctly against the pip/dev-scope foundations to avoid parallel divergence.
+- Sequence correctly against the `dependency-analysis-foundations` change to avoid parallel divergence.
 
 ## Technical Architecture
 
@@ -79,11 +79,11 @@ The ORT PR (Phase 2) may expose build-script dependencies under a `buildscript:`
 
 ## Cross-Proposal Sequencing
 
-- **Priority ordering**: `self-contained-tool-provisioning` lands first (its `AnalyzerConfiguration` passthrough and `DependencyRequestOptions` are prerequisites).
-- **Shared schema**: Both changes evolve `DependencyRequestOptions` and the `ViewManifest`; the unified tool-provisioning change owns the base schema and this change adds `includeBuildProvenance` and `isSupplementary` without conflict.
+- **Priority ordering**: this change depends on `dependency-analysis-foundations` (the unblocked change owning the `AnalyzerConfiguration` passthrough and `DependencyRequestOptions` prerequisites) and is decoupled from the `self-contained-tool-provisioning` (blocked tool-provisioning) feature, so Phase 1 does not wait on that blocked change.
+- **Shared schema**: Both changes evolve `DependencyRequestOptions` and the `ViewManifest`; the `dependency-analysis-foundations` change owns the base schema and this change adds `includeBuildProvenance` and `isSupplementary` without conflict.
 - **Combined validation**: Before either is synced/archived, run `openspec validate` for both changes together so overlapping `dependency-analysis` deltas reconcile.
 - **ORT PR task**: The Phase 2 ORT PR is tracked as a milestone task in `tasks.md` (detailed in `NOTES-ORT-PR.md`), not a hidden internal dependency.
-- **No divergence**: The supplementary services integrate through the analyze pipeline after the tool-provisioning change's `findManagedFiles` refactor (currently `DependencyAnalyzer.kt:164-168`); they must not reintroduce a hard-coded default `AnalyzerConfiguration()` in parallel.
+- **No divergence**: The supplementary services integrate through the analyze pipeline after the `dependency-analysis-foundations` `findManagedFiles`/config refactor (currently `DependencyAnalyzer.kt:164-168`); they must not reintroduce a hard-coded default `AnalyzerConfiguration()` in parallel.
 
 ## Phase 2: The ORT Dependency
 

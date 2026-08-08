@@ -1,10 +1,14 @@
 # Phase 2 ORT PR — Implementation Notes
 
-> Preserved from the removed `reports/build-provenance-ort-pr.md`. This change is
-> transitively BLOCKED (it `depends_on: [self-contained-tool-provisioning]`, which is
-> blocked). Phase 1 (internal direct-artifact discovery, tasks §1–§5) is independent of
-> ORT. Phase 2 (full transitive provenance) requires upstream ORT changes and is tracked
-> as milestone task **6.1** in `tasks.md`. Keep this surface in sync with that task.
+> Preserved from the removed `reports/build-provenance-ort-pr.md`. This change depends on
+> `dependency-analysis-foundations` for the dependency-analysis options/config plumbing and
+> is decoupled from the `self-contained-tool-provisioning` (blocked tool-provisioning)
+> feature (which is blocked on upstream ORT tool-resolution support,
+> oss-review-toolkit/ort#12279). Phase 1 (internal direct-artifact discovery, tasks §1–§5)
+> is independent of ORT and its prerequisite plumbing is owned by `dependency-analysis-foundations`.
+> Phase 2 (full transitive provenance) requires a SEPARATE upstream ORT change
+> (`buildscript:`-scope support) and is tracked as milestone task **6.1** in `tasks.md`.
+> Keep this surface in sync with that task.
 
 ## Why internal-only implementation is limited
 
