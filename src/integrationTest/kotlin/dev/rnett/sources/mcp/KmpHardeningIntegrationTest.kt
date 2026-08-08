@@ -272,12 +272,12 @@ class KmpHardeningIntegrationTest {
 
     private fun attachViewServiceAppender(): ListAppender<ILoggingEvent> {
         val appender = ListAppender<ILoggingEvent>().apply { start() }
-        (LoggerFactory.getLogger(SourcesViewService::class.java) as Logger).addAppender(appender)
+        (LoggerFactory.getLogger(PlatformLinkService::class.java) as Logger).addAppender(appender)
         return appender
     }
 
     private fun detachViewServiceAppender(appender: ListAppender<ILoggingEvent>) {
-        (LoggerFactory.getLogger(SourcesViewService::class.java) as Logger).detachAppender(appender)
+        (LoggerFactory.getLogger(PlatformLinkService::class.java) as Logger).detachAppender(appender)
         appender.stop()
     }
 

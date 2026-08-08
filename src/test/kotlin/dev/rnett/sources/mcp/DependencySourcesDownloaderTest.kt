@@ -29,6 +29,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DependencySourcesDownloaderTest {
@@ -278,8 +279,8 @@ class DependencySourcesDownloaderTest {
         assertEquals(1, applications.get(), "forced refresh should rerun the normalization pipeline")
         assertTrue(result.resolve("fresh-source.txt").exists(), "normalized entry should contain fresh source bytes")
         assertTrue(rawEntry.resolve("fresh-source.txt").exists(), "raw entry should be replaced during forced refresh")
-        assertTrue(!result.resolve("stale-normalized.txt").exists(), "stale normalized content should be removed")
-        assertTrue(!rawEntry.resolve("stale-raw.txt").exists(), "stale raw content should be removed")
+        assertFalse(result.resolve("stale-normalized.txt").exists(), "stale normalized content should be removed")
+        assertFalse(rawEntry.resolve("stale-raw.txt").exists(), "stale raw content should be removed")
         verify(exactly = 1) { ortDownloader.download(pkg, any()) }
     }
 

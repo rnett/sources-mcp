@@ -5,7 +5,7 @@
 > This roadmap identifies the remaining work to complete a v1 of the sources-mcp MCP server,
 > organized into phases.
 >
-> **Status**: ✓ Phases 0, 1, 2a, and 2b complete; Phase 3 mostly complete (`read_sources` and scope-aware `check_dependencies` done, `search_sources` deferred); Phase 4 mostly complete (CAS cleanup, error sanitization, improved diagnostics done, cache boundedness remaining); Phases 5–6 future
+> **Status**: ✓ Phases 0, 1, 2a, and 2b complete; Phase 3 mostly complete (`read_sources` and scope-aware `check_dependencies` done, `search_sources` deferred); Phase 4 complete (CAS cleanup, error sanitization, improved diagnostics, cache boundedness done); Phase 5 complete (integration test robustness, parallelism enforcement tests, manifest deserialization safety tests, project-level documentation, `docs/tools/*.md` auto-generation done); Phase 6 current
 >
 
 ---
@@ -145,8 +145,9 @@ or that provides query-based access to sources.
 
 ### Items
 
-1. **Cache boundedness** — All `ConcurrentHashMap` caches keyed by user-provided inputs (project
-   roots, scopes) need bounded max size or TTL-based eviction. Currently unbounded (Invariant #30).
+1. **Cache boundedness** — COMPLETE — The `2026-08-04-cache-boundedness` change (archived at
+   `openspec/changes/archive/2026-08-04-cache-boundedness/`) bounds every `ConcurrentHashMap` cache
+   keyed by user-provided inputs (project roots, scopes) with max size or TTL-based eviction (Invariant #30).
 
 2. **Background CAS cleanup** — COMPLETE — Periodically removes aged, unreferenced CAS entries and
    orphaned temp directories under a cross-process barrier shared with view synchronization.
@@ -179,9 +180,9 @@ or that provides query-based access to sources.
    change tests malicious manifest handling (UNC `//` and `\\` prefix rejection, path-length and
    byte-size boundaries, schema-invalid JSON) per Invariant #17 / Finding #26.
 
-4. **Project-level documentation** — Unified README, contribution guide, architecture overview.
-   Currently the project vision must be assembled from `GAP_ANALYSIS.md`, individual specs, and
-   project memory.
+4. **Project-level documentation** — COMPLETE — The `2026-08-06-2026-08-05-project-level-documentation` change
+   (archived at `openspec/changes/archive/2026-08-06-2026-08-05-project-level-documentation/`) created the
+   unified README, contribution guide, architecture overview, and license.
 
 5. **`docs/tools/*.md` auto-generation** — COMPLETE — The `2026-08-07-tool-documentation-auto-generation` change
    (archived at `openspec/changes/archive/2026-08-07-tool-documentation-auto-generation/`) wires the `updateToolsList`
@@ -224,6 +225,6 @@ dependencies on Phase 0 for correct compilation of integration tests.
 
 ## Recommended Next OpenSpec Proposal
 
-**Phases 0, 1, 2a, 2b, and most of Phases 3–5 are complete.** Phase 3 items 1 and 3 (`read_sources`, scope-aware `check_dependencies`), Phase 4 items 2–4 (background CAS cleanup, error message sanitization, improved diagnostic output), and Phase 5 items 1–5 (integration test robustness, parallelism enforcement tests, manifest deserialization safety tests, project-level documentation, `docs/tools/*.md` auto-generation) are done; Phase 4 item 1 (cache boundedness) and Phase 6 remain.
+**Phases 0, 1, 2a, 2b, and Phases 3–5 are complete.** Phase 3 items 1 and 3 (`read_sources`, scope-aware `check_dependencies`), Phase 4 items 1–4 (cache boundedness, background CAS cleanup, error message sanitization, improved diagnostic output), and Phase 5 items 1–5 (integration test robustness, parallelism enforcement tests, manifest deserialization safety tests, project-level documentation, `docs/tools/*.md` auto-generation) are done; Phase 6 remains.
 
 The next OpenSpec proposal designation is **pending** — Phase 5 item 5 (`docs/tools/*.md` auto-generation) is now COMPLETE via the `2026-08-07-tool-documentation-auto-generation` change (archived at `openspec/changes/archive/2026-08-07-tool-documentation-auto-generation/`), so the previously recommended next proposal is no longer open; selecting the next proposal is a user decision. Note that server-side search (`search_sources`) has been deferred as search remains agent-side.
