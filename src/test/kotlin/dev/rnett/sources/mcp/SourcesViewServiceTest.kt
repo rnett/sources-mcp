@@ -1186,6 +1186,278 @@ class SourcesViewServiceTest {
         assertFalse(staleness.viewExists)
     }
 
+    // --- Manifest deserialization safety gap tests (Phase 1) ---
+
+    @Test
+    fun testCheckRejectsDoubleSlashUncPathInManifest() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-double-slash-unc"
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+
+        // `//` must be rejected on the raw string before any Path.of is constructed. The second
+        // fixture is the Linux regression case: without the raw `//` rejection, Path.of collapses
+        // `//<tempDir>` to `<tempDir>` and the manifest would be accepted as a match.
+        val projectRoots = listOf(
+            "//server/share/project",
+            "//" + tempDir.toAbsolutePath().normalize().toString(),
+        )
+        projectRoots.forEachIndexed { index, projectRoot ->
+            val viewDir = viewsDir.resolve("double-slash-unc-view-$index")
+            viewDir.createDirectories()
+            val manifest = ViewManifest(
+                sessionId = "double-slash-unc-session-$index",
+                timestamp = Instant.now().toString(),
+                projectRoot = projectRoot,
+                scopes = emptySet(),
+                depHash = "hash-double-slash-unc",
+                dependencies = emptyList(),
+            )
+            viewDir.resolve("manifest.json").writeText(
+                Json { prettyPrint = true }.encodeToString(ViewManifest.serializer(), manifest),
+            )
+
+            val staleness = service.check(tempDir)
+            assertFalse(
+                staleness.viewExists,
+                "manifest with '//'-prefixed projectRoot '$projectRoot' must be rejected",
+            )
+        }
+    }
+
+    @Test
+    fun testCheckRejectsSchemaInvalidButParseableManifests() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-schema-invalid"
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+
+        ManifestSafetyFixtures.sharedMalformedManifests.forEachIndexed { index, rawJson ->
+            val viewDir = viewsDir.resolve("schema-invalid-view-$index")
+            viewDir.createDirectories()
+            viewDir.resolve("manifest.json").writeText(rawJson)
+
+            val staleness = service.check(tempDir)
+            assertFalse(
+                staleness.viewExists,
+                "schema-invalid-but-parseable manifest '$rawJson' must exclude the view",
+            )
+        }
+    }
+
+    @Test
+    fun testCheckAcceptsManifestAtMaxSizeBoundary() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-size-boundary"
+        val maxManifestSize = 10L * 1024 * 1024
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+        val viewDir = viewsDir.resolve("size-boundary-accepted-view")
+        viewDir.createDirectories()
+
+        val manifest = ViewManifest(
+            sessionId = "size-boundary-accepted-session",
+            timestamp = Instant.now().toString(),
+            projectRoot = tempDir.toAbsolutePath().normalize().toString(),
+            scopes = emptySet(),
+            depHash = "",
+            dependencies = emptyList(),
+        )
+        val encoder = Json { prettyPrint = true }
+        val baseJson = encoder.encodeToString(ViewManifest.serializer(), manifest)
+        val fillerLength = (maxManifestSize - baseJson.length).toInt()
+        val fullJson = encoder.encodeToString(
+            ViewManifest.serializer(),
+            manifest.copy(depHash = "x".repeat(fillerLength)),
+        )
+        val bytes = fullJson.toByteArray()
+        assertEquals(
+            maxManifestSize,
+            bytes.size.toLong(),
+            "manifest must land exactly on the 10 MiB boundary",
+        )
+        Files.write(viewDir.resolve("manifest.json"), bytes)
+
+        val staleness = service.check(tempDir)
+        assertTrue(
+            staleness.viewExists,
+            "a manifest exactly at the 10 MiB boundary must be accepted",
+        )
+    }
+
+    @Test
+    fun testCheckRejectsManifestJustAboveMaxSizeBoundary() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-size-boundary-plus"
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+        val viewDir = viewsDir.resolve("size-boundary-rejected-view")
+        viewDir.createDirectories()
+
+        val manifest = ViewManifest(
+            sessionId = "size-boundary-rejected-session",
+            timestamp = Instant.now().toString(),
+            projectRoot = tempDir.toAbsolutePath().normalize().toString(),
+            scopes = emptySet(),
+            depHash = "",
+            dependencies = emptyList(),
+        )
+        val encoder = Json { prettyPrint = true }
+        val baseJson = encoder.encodeToString(ViewManifest.serializer(), manifest)
+        val fillerLength = (10L * 1024 * 1024 - baseJson.length).toInt() + 1
+        val fullJson = encoder.encodeToString(
+            ViewManifest.serializer(),
+            manifest.copy(depHash = "x".repeat(fillerLength)),
+        )
+        val bytes = fullJson.toByteArray()
+        assertTrue(
+            bytes.size.toLong() > 10L * 1024 * 1024,
+            "manifest must exceed the 10 MiB boundary",
+        )
+        Files.write(viewDir.resolve("manifest.json"), bytes)
+
+        val staleness = service.check(tempDir)
+        assertFalse(
+            staleness.viewExists,
+            "a manifest just above the 10 MiB boundary must be rejected",
+        )
+    }
+
+    @Test
+    fun testCheckAcceptsManifestAtMaxDependencyBoundary() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-dep-boundary"
+        val maxDependencies = 50_000
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+        val viewDir = viewsDir.resolve("dep-boundary-accepted-view")
+        viewDir.createDirectories()
+
+        val deps = (1..maxDependencies).map { i ->
+            ViewDependency(
+                id = "Maven:com.example:lib$i:1.0.0",
+                casKey = "cas-key-$i",
+                ecosystem = "Maven",
+                namespace = "com.example",
+                name = "lib$i",
+                version = "1.0.0",
+            )
+        }
+        val manifest = ViewManifest(
+            sessionId = "dep-boundary-accepted-session",
+            timestamp = Instant.now().toString(),
+            projectRoot = tempDir.toAbsolutePath().normalize().toString(),
+            scopes = emptySet(),
+            depHash = "hash-dep-boundary",
+            dependencies = deps,
+        )
+        // Compact encoding keeps the serialized manifest well below the 10 MiB size guard so the
+        // dependency-count guard is the only boundary under test.
+        val bytes = Json.encodeToString(ViewManifest.serializer(), manifest).toByteArray()
+        assertTrue(
+            bytes.size.toLong() < 10L * 1024 * 1024,
+            "fixture must stay below the manifest size guard",
+        )
+        Files.write(viewDir.resolve("manifest.json"), bytes)
+
+        val staleness = service.check(tempDir)
+        assertTrue(
+            staleness.viewExists,
+            "a manifest with exactly 50,000 dependencies must be accepted",
+        )
+        assertEquals(50_000, staleness.dependencyCount)
+    }
+
+    @Test
+    fun testCheckRejectsManifestAboveMaxDependencyBoundary() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-dep-boundary-plus"
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+        val viewDir = viewsDir.resolve("dep-boundary-rejected-view")
+        viewDir.createDirectories()
+
+        val deps = (1..50_001).map { i ->
+            ViewDependency(
+                id = "Maven:com.example:lib$i:1.0.0",
+                casKey = "cas-key-$i",
+                ecosystem = "Maven",
+                namespace = "com.example",
+                name = "lib$i",
+                version = "1.0.0",
+            )
+        }
+        val manifest = ViewManifest(
+            sessionId = "dep-boundary-rejected-session",
+            timestamp = Instant.now().toString(),
+            projectRoot = tempDir.toAbsolutePath().normalize().toString(),
+            scopes = emptySet(),
+            depHash = "hash-dep-boundary-plus",
+            dependencies = deps,
+        )
+        Files.write(
+            viewDir.resolve("manifest.json"),
+            Json.encodeToString(ViewManifest.serializer(), manifest).toByteArray(),
+        )
+
+        val staleness = service.check(tempDir)
+        assertFalse(
+            staleness.viewExists,
+            "a manifest with more than 50,000 dependencies must be rejected",
+        )
+    }
+
+    @Test
+    fun testCheckRejectsNonexistentButFormatValidProjectRoot() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-nonexistent-format-valid"
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+        val viewDir = viewsDir.resolve("nonexistent-root-view")
+        viewDir.createDirectories()
+
+        val nonexistentRoot = tempDir.resolve("missing-project-subdir").toAbsolutePath().normalize().toString()
+        val manifest = ViewManifest(
+            sessionId = "nonexistent-root-session",
+            timestamp = Instant.now().toString(),
+            projectRoot = nonexistentRoot,
+            scopes = emptySet(),
+            depHash = "hash-nonexistent-format-valid",
+            dependencies = emptyList(),
+        )
+        viewDir.resolve("manifest.json").writeText(
+            Json { prettyPrint = true }.encodeToString(ViewManifest.serializer(), manifest),
+        )
+
+        // Must not throw and must not grant validity: a well-formed but nonexistent root is orphan/invalid.
+        val staleness = service.check(tempDir)
+        assertFalse(
+            staleness.viewExists,
+            "a format-valid but nonexistent projectRoot must not grant validity",
+        )
+    }
+
+    @Test
+    fun testStrictScanRejectsUnknownFieldManifest() = runTest {
+        every { analyzer.computeDepHash(tempDir) } returns "hash-unknown-field"
+
+        val viewsDir = env.viewsDir
+        viewsDir.createDirectories()
+        val viewDir = viewsDir.resolve("unknown-field-view")
+        viewDir.createDirectories()
+        viewDir.resolve("manifest.json").writeText(
+            ManifestSafetyFixtures.validManifestWithUnknownField(
+                projectRoot = tempDir.toAbsolutePath().normalize().toString(),
+            ),
+        )
+
+        val staleness = service.check(tempDir)
+        assertFalse(
+            staleness.viewExists,
+            "the strict scan parser must reject a manifest with unknown fields (documented divergence)",
+        )
+    }
+
     @Test
     fun testManifestStoresCasDirRelativeKeysForNestedAndFlatEntries() = runTest {
         val (pkg, _) = setupSyncScenario("relative-cas-key")

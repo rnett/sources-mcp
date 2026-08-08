@@ -175,8 +175,9 @@ or that provides query-based access to sources.
 2. **Parallelism enforcement tests** — **COMPLETE** — The `2026-08-06-parallelism-enforcement-tests` change
    behaviorally verifies bounded download, materialize, and dedup hashing concurrency.
 
-3. **Manifest deserialization safety tests** — Test malicious manifest handling (UNC paths,
-   excessively long strings, very large manifests) per Invariant #17 / Finding #26.
+3. **Manifest deserialization safety tests** — **COMPLETE** — The `2026-08-06-manifest-deserialization-safety-tests`
+   change tests malicious manifest handling (UNC `//` and `\\` prefix rejection, path-length and
+   byte-size boundaries, schema-invalid JSON) per Invariant #17 / Finding #26.
 
 4. **Project-level documentation** — Unified README, contribution guide, architecture overview.
    Currently the project vision must be assembled from `GAP_ANALYSIS.md`, individual specs, and
@@ -222,6 +223,6 @@ dependencies on Phase 0 for correct compilation of integration tests.
 
 ## Recommended Next OpenSpec Proposal
 
-**Phases 0, 1, 2a, 2b, and most of Phases 3–5 are complete.** Phase 3 items 1 and 3 (`read_sources`, scope-aware `check_dependencies`), Phase 4 items 2–4 (background CAS cleanup, error message sanitization, improved diagnostic output), and Phase 5 items 1–2 (integration test robustness, parallelism enforcement tests) are done; Phase 4 item 1 (cache boundedness), Phase 5 items 3–5, and Phase 6 remain.
+**Phases 0, 1, 2a, 2b, and most of Phases 3–5 are complete.** Phase 3 items 1 and 3 (`read_sources`, scope-aware `check_dependencies`), Phase 4 items 2–4 (background CAS cleanup, error message sanitization, improved diagnostic output), and Phase 5 items 1–3 (integration test robustness, parallelism enforcement tests, manifest deserialization safety tests) are done; Phase 4 item 1 (cache boundedness), Phase 5 items 4–5, and Phase 6 remain.
 
-The next proposal is Phase 4 item 1: **Cache boundedness** — bound all `ConcurrentHashMap` caches keyed by user-provided inputs (project roots, scopes) with a maximum size or TTL-based eviction (Invariant #30). A Phase 5 item such as wiring the `updateToolsList` Gradle task for `docs/tools/*.md` auto-generation would also be a strong candidate. Note that server-side search (`search_sources`) has been deferred as search remains agent-side.
+The next proposal is Phase 5 item 5: **`docs/tools/*.md` auto-generation** — wire the `updateToolsList` Gradle task so tool documentation stays in sync with code changes (marked `[todo]` in project memory). Note that server-side search (`search_sources`) has been deferred as search remains agent-side.

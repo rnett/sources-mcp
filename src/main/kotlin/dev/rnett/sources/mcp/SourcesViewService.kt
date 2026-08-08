@@ -591,10 +591,12 @@ class SourcesViewService(
                 continue
             }
 
-            // Safety validation: reject UNC paths, overlength strings, non-local paths
+            // Safety validation: reject UNC paths (both `\\` and `//` prefixes), overlength strings,
+            // and non-local paths. All checks run on the raw deserialized string before any `Path.of`
+            // or `resolve` construction (Invariant #17).
             val projectRootStr = manifest.projectRoot
-            val safeToResolve = projectRootStr.length <= 4096 &&
-                !projectRootStr.startsWith("\\\\") &&
+            val safeToResolve = projectRootStr.length <= MAX_PROJECT_ROOT_LENGTH &&
+                !isUncPathPrefix(projectRootStr) &&
                 (isWindows && projectRootStr.matches(Regex("^[A-Za-z]:\\\\.*")) ||
                  !isWindows && projectRootStr.startsWith("/"))
 

@@ -257,7 +257,9 @@ open class CasGarbageCollector(
         }
 
         internal fun referencedChildName(casDir: Path, casKey: String): String? {
-            if (casKey.isBlank() || casKey.any { it.code < 32 } || casKey.startsWith("\\\\")) return null
+            // Raw-string validation runs before any `Path.of` or `resolve` construction: reject blank
+            // keys, control characters, and UNC prefixes (`\\` and `//`) (Invariant #17).
+            if (casKey.isBlank() || casKey.any { it.code < 32 } || isUncPathPrefix(casKey)) return null
             return try {
                 val relativeKey = Path.of(casKey)
                 if (relativeKey.isAbsolute) return null

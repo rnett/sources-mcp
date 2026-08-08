@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
@@ -223,6 +225,48 @@ class ViewCleanupServiceTest {
 
         service.cleanup()
         assertTrue(viewDir.exists(), "View with no manifest should not crash cleanup")
+    }
+
+    // --- Garbage timestamp fallback tests (Phase 3) ---
+
+    private fun writeManifestWithGarbageTimestamp(viewDir: Path) {
+        viewDir.resolve("manifest.json").writeText(
+            """{"sessionId": "test", "timestamp": "garbage", "projectRoot": "/tmp", "scopes": [], "depHash": "abc", "dependencies": []}""",
+        )
+    }
+
+    @Test
+    fun testGarbageTimestampFallsBackToRecentLastModifiedAndRetains() {
+        val env = SourcesMcpEnvironment(tempDir)
+        val viewsDir = env.viewsDir
+        val service = ViewCleanupService(env, maxAge = Duration.ofHours(1))
+
+        // The unparseable timestamp must not escape as a DateTimeParseException; the recent
+        // last-modified fallback keeps the directory within the retention period.
+        val viewDir = viewsDir.resolve("garbage-recent-view")
+        viewDir.createDirectories()
+        writeManifestWithGarbageTimestamp(viewDir)
+
+        service.cleanup()
+
+        assertTrue(viewDir.exists(), "a recent directory with a garbage timestamp must be retained via fallback age")
+    }
+
+    @Test
+    fun testGarbageTimestampFallsBackToOldLastModifiedAndCleans() {
+        val env = SourcesMcpEnvironment(tempDir)
+        val viewsDir = env.viewsDir
+        val service = ViewCleanupService(env, maxAge = Duration.ofHours(1))
+
+        val viewDir = viewsDir.resolve("garbage-old-view")
+        viewDir.createDirectories()
+        writeManifestWithGarbageTimestamp(viewDir)
+        // Set the directory age after writing the manifest so the manifest write does not refresh it.
+        Files.setLastModifiedTime(viewDir, FileTime.from(Instant.now().minusSeconds(7200)))
+
+        service.cleanup()
+
+        assertFalse(viewDir.exists(), "an old directory with a garbage timestamp must be eligible for cleanup via fallback age")
     }
 
     @Test

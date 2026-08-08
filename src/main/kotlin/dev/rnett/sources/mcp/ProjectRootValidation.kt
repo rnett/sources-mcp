@@ -4,6 +4,23 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
+ * Maximum length in characters of a `projectRoot` string, per the manifest-deserialization safety
+ * contract (`MAX_PROJECT_ROOT_LENGTH` in the read-sources spec).
+ */
+internal const val MAX_PROJECT_ROOT_LENGTH = 4096
+
+/**
+ * Returns true when [raw] starts with a UNC path prefix (`\\` or `//`).
+ *
+ * This is the shared raw-string predicate used by every manifest-safety path before any `Path.of`
+ * or `resolve` construction: [validateProjectRoot], `SourcesViewService.scanViewManifests`, and
+ * `CasGarbageCollector.referencedChildName`. Operating on the raw string is intentional — no Path
+ * is built from attacker-controlled input before the prefix is rejected.
+ */
+internal fun isUncPathPrefix(raw: String): Boolean =
+    raw.startsWith("\\\\") || raw.startsWith("//")
+
+/**
  * Validates that [content] is a nonblank absolute local path of at most 4096 characters that is not a
  * UNC path, following the exact ordered contract shared by `read_dependency_sources` and
  * `check_dependencies`. Validation is path-free: it performs no filesystem access.
@@ -16,7 +33,7 @@ import java.nio.file.Path
  * @throws ProjectRootValidationException when validation fails.
  */
 internal fun validateProjectRoot(content: String): Path {
-    if (content.length > 4096) {
+    if (content.length > MAX_PROJECT_ROOT_LENGTH) {
         throw ProjectRootValidationException.TooLong()
     }
 
@@ -25,8 +42,8 @@ internal fun validateProjectRoot(content: String): Path {
     } catch (_: InvalidPathException) {
         throw ProjectRootValidationException.NotAbsolute()
     }
-    val isUnc = content.startsWith("\\\\") || content.startsWith("//") ||
-        path.root?.toString()?.let { it.startsWith("\\\\") || it.startsWith("//") } == true
+    val isUnc = isUncPathPrefix(content) ||
+        path.root?.toString()?.let { isUncPathPrefix(it) } == true
 
     if (!path.isAbsolute && !isUnc) {
         throw ProjectRootValidationException.NotAbsolute()

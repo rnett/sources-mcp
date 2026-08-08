@@ -1,0 +1,6 @@
+schema: spec-driven
+created: 2026-08-06
+type: enhancement
+capabilities:
+  - cas-garbage-collection
+  - read-sources

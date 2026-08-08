@@ -83,12 +83,81 @@ class CasGarbageCollectorTest {
         assertTrue(candidate.exists())
         assertEquals(10L * 1024 * 1024, CasGarbageCollector.DEFAULT_MAX_MANIFEST_SIZE_BYTES)
 
-        for (key in listOf("", "..", "../must-survive", "C:/absolute", "\\\\server\\share", "bad\u0000key")) {
+        for (key in listOf("", "..", "../must-survive", "C:/absolute", "\\\\server\\share", "//server/share", "bad\u0000key")) {
             writeManifest(env, "view", listOf(key))
             val result = collector(env).collectGarbage()
             assertEquals(CasGcStatus.ABORTED_MANIFEST, result.status, "key '$key' must abort")
             assertTrue(candidate.exists(), "fail-closed collection must not delete for key '$key'")
         }
+    }
+
+    @Test
+    fun testSafetyGovernedParityFixturesAbortAndUnknownFieldIsAccepted() = runTest {
+        val env = SourcesMcpEnvironment(tempDir)
+
+        // Schema-invalid-but-parseable manifests are rejected by BOTH parsers (shared fixture).
+        // Each malformed view is removed after its abort assertion so it cannot abort the later
+        // unknown-field acceptance phase of this test.
+        ManifestSafetyFixtures.sharedMalformedManifests.forEachIndexed { index, rawJson ->
+            val view = env.viewsDir.resolve("malformed-parity-$index").also { it.createDirectories() }
+            view.resolve("manifest.json").writeText(rawJson)
+            val result = collector(env).collectGarbage()
+            assertEquals(
+                CasGcStatus.ABORTED_MANIFEST,
+                result.status,
+                "schema-invalid manifest '$rawJson' must abort the GC cycle",
+            )
+            assertEquals(0, result.deletedEntries, "fail-closed collection must delete nothing")
+            view.deleteRecursively()
+        }
+
+        // A fully valid manifest with an extra unknown field demonstrates the documented divergence:
+        // the lenient GC parser accepts/ignores it (design.md § JSON Strictness).
+        val referenced = agedEntry(env, "unknown-field-referenced")
+        val view = env.viewsDir.resolve("unknown-field-view").also { it.createDirectories() }
+        view.resolve("manifest.json").writeText(
+            ManifestSafetyFixtures.validManifestWithUnknownField(
+                projectRoot = tempDir.toString(),
+                casKeys = listOf(referenced.fileName.toString()),
+            ),
+        )
+        val result = collector(env).collectGarbage()
+        assertEquals(CasGcStatus.RAN, result.status, "the lenient GC parser must accept an unknown-field manifest")
+        assertTrue(referenced.exists(), "entries referenced by the accepted manifest must be retained")
+    }
+
+    @Test
+    fun testIntermediateDotDotVariantsOnlyRejectEscapingPaths() = runTest {
+        val env = SourcesMcpEnvironment(tempDir)
+
+        // Escaping variants must be rejected at the child-name level. Note that `a/b/../../c` is
+        // NOT escaping (it normalizes to `c`) and is therefore covered by the accepted cases below.
+        val escaping = listOf("a/../..", "../a", "a/../../b", "a/b/../../..", "a/../b/..", "sub/a/../../../b")
+        for (key in escaping) {
+            assertNull(
+                CasGarbageCollector.referencedChildName(env.casDir, key),
+                "escaping key '$key' must be rejected",
+            )
+        }
+
+        // Inside-CAS normalization must be accepted (non-regression, per CasGarbageCollectorTest baseline).
+        assertEquals("b", CasGarbageCollector.referencedChildName(env.casDir, "a/../b"))
+        assertEquals("a", CasGarbageCollector.referencedChildName(env.casDir, "a/b/../c"))
+
+        // Cycle-level check: an escaping intermediate `..` variant aborts fail-closed, an inside-CAS
+        // variant is accepted and protects its top-level child.
+        val survivor = agedEntry(env, "must-survive")
+        writeManifest(env, "escaping-view", listOf("a/../../escape"))
+        val aborted = collector(env).collectGarbage()
+        assertEquals(CasGcStatus.ABORTED_MANIFEST, aborted.status, "escaping `..` variant must abort the cycle")
+        assertTrue(survivor.exists(), "fail-closed collection must not delete")
+        env.viewsDir.resolve("escaping-view").deleteRecursively()
+
+        val normalizedInside = agedEntry(env, "inside-normalized")
+        writeManifest(env, "inside-view", listOf("sub/../inside-normalized"))
+        val ran = collector(env).collectGarbage()
+        assertEquals(CasGcStatus.RAN, ran.status, "inside-CAS `..` normalization must not abort the cycle")
+        assertTrue(normalizedInside.exists(), "inside-CAS normalization must protect the referenced child")
     }
 
     @Test
@@ -211,7 +280,7 @@ class CasGarbageCollectorTest {
     @Test
     fun testReferencedChildNameRejectsUnsafePaths() {
         val env = SourcesMcpEnvironment(tempDir)
-        for (key in listOf("", "..", "../outside", "C:/absolute", "\\\\server\\share", "bad\u0000key")) {
+        for (key in listOf("", "..", "../outside", "C:/absolute", "\\\\server\\share", "//server/share", "bad\u0000key")) {
             assertNull(CasGarbageCollector.referencedChildName(env.casDir, key), "key '$key' must be rejected")
         }
         assertEquals("flat-key", CasGarbageCollector.referencedChildName(env.casDir, "flat-key"))
