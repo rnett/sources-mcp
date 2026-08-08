@@ -29,7 +29,7 @@ application {
 val updateToolsList by tasks.registering(JavaExec::class) {
     inputs.files(sourceSets.main.get().runtimeClasspath).withPathSensitivity(PathSensitivity.NONE)
     inputs.files(sourceSets.main.get().kotlin).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir(project.rootDir.resolve("docs/tools")).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(project.rootDir.resolve("docs/tools"))
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("dev.rnett.sources.mcp.UpdateTools")
     args = listOf(project.rootDir.resolve("docs/tools").absolutePath)
@@ -129,7 +129,7 @@ dependencies {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(25)
 
     compilerOptions {
         freeCompilerArgs.addAll(

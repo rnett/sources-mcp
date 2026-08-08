@@ -13,6 +13,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.BeforeEach
+import org.ossreviewtoolkit.downloader.DownloadException
 import org.ossreviewtoolkit.downloader.Downloader
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -282,6 +283,47 @@ class DependencySourcesDownloaderTest {
         assertFalse(result.resolve("stale-normalized.txt").exists(), "stale normalized content should be removed")
         assertFalse(rawEntry.resolve("stale-raw.txt").exists(), "stale raw content should be removed")
         verify(exactly = 1) { ortDownloader.download(pkg, any()) }
+    }
+
+    @Test
+    fun classifyNoVcsAsNoSourceAvailable() {
+        val id = Identifier("NPM", "", "lodash", "4.17.21")
+        val exception = DownloadException(
+            "Download failed for '${id.toCoordinates()}'."
+        ).also { it.addSuppressed(DownloadException("No VCS URL provided for ${id.toCoordinates()}")) }
+
+        assertEquals(DependencyFailureReason.NO_SOURCE_AVAILABLE, classifyDownloadException(exception))
+    }
+
+    @Test
+    fun classifyNoSourceArtifactAsNoSourceAvailable() {
+        val id = Identifier("NPM", "", "lodash", "4.17.21")
+        val exception = DownloadException(
+            "Download failed for '${id.toCoordinates()}'."
+        ).also { it.addSuppressed(DownloadException("No source artifact URL provided for ${id.toCoordinates()}")) }
+
+        assertEquals(DependencyFailureReason.NO_SOURCE_AVAILABLE, classifyDownloadException(exception))
+    }
+
+    @Test
+    fun classifyRewordedNoSourceMessageAsNoSourceAvailable() {
+        // ORT may reword these messages; matching must tolerate that.
+        val id = Identifier("NPM", "", "lodash", "4.17.21")
+        val exception = DownloadException(
+            "Download failed for '${id.toCoordinates()}'."
+        ).also { it.addSuppressed(DownloadException("The package does not provide a VCS URL for ${id.toCoordinates()}")) }
+
+        assertEquals(DependencyFailureReason.NO_SOURCE_AVAILABLE, classifyDownloadException(exception))
+    }
+
+    @Test
+    fun classifyGenericDownloadFailureAsFailed() {
+        val id = Identifier("NPM", "", "lodash", "4.17.21")
+        val exception = DownloadException(
+            "Download failed for '${id.toCoordinates()}'."
+        ).also { it.addSuppressed(DownloadException("Connection refused")) }
+
+        assertEquals(DependencyFailureReason.DOWNLOAD_FAILED, classifyDownloadException(exception))
     }
 
     @Test

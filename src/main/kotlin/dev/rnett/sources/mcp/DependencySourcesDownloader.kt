@@ -239,12 +239,14 @@ internal fun classifyDownloadException(exception: DownloadException): Dependency
         }
         collect(exception)
     }
-    val noSourcePrefixes = listOf(
-        "No VCS URL provided for ",
+    val noSourceMarkers = listOf(
+        "No VCS URL provided for",
         "No source artifact URL provided",
+        "does not provide a VCS URL",
+        "No VCS URL is configured",
     )
     return if (suppressedMessages.isNotEmpty() && suppressedMessages.all { message ->
-            noSourcePrefixes.any(message::startsWith)
+            noSourceMarkers.any(message::contains)
         }
     ) {
         DependencyFailureReason.NO_SOURCE_AVAILABLE
