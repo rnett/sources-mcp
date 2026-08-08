@@ -12,7 +12,7 @@ Not-yet-supported items are marked with `[todo]`.
 3. **Tool Preference**: ALWAYS prefer Gradle MCP tools (`gradle`, `inspect_build`, etc.) over raw shell execution of `./gradlew`.
 4. **Verification**: NO CHANGE OR WORK ITEM IS COMPLETE WITHOUT ENSURING THAT THE RELEVENT TESTS PASS, and that there is sufficient test coverage. Use `test` for most changes; `check` or `integrationTest` for wider impacts or features that
    need full integration tests (e.g. the repl).
-5. **[todo] Tool Metadata**: After modifying tool descriptions or structure in Kotlin source code, MUST run `./gradlew :updateToolsList` to sync auto-generated documentation (`docs/tools/*.md`) and LLM metadata.
+5. **Tool Metadata**: After modifying tool descriptions or structure in Kotlin source code, MUST run `./gradlew :updateToolsList` to sync auto-generated documentation (`docs/tools/*.md`) and LLM metadata.
 6. **Agent Documentation**: Behavior and features MUST be documented in tool descriptions AND skills to be considered "existing".
 
 ---
@@ -118,4 +118,4 @@ These invariants were established during the review of the View Directory Lifecy
 - **Run Fast Tests**: `./gradlew test` (Targeted testing is preferred).
 - **Run All Tests**: `./gradlew test integrationTest`
 - **Quality Check**: `./gradlew check` (Linting + All tests)
-- **[todo] Update Tools**: `./gradlew :updateToolsList` (Mandatory after metadata changes)
+- **Update Tools**: `./gradlew :updateToolsList` (Mandatory after metadata changes)

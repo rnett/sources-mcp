@@ -4,7 +4,7 @@
 
 | Capability | Status | Evidence |
 |---|---|---|
-| Tool Metadata | Planned | `AGENTS.md:15` [todo]; `updateToolsList`/`verifyToolsList` tasks exist (`build.gradle.kts:29-49`); `UpdateTools.kt` placeholder no-op; `roadmap.md:185-186` item 5 not complete |
+| Tool Metadata | Operational | ToolRegistry.kt + UpdateTools.kt deterministic render/verify/write; docs/tools/{sync_dependencies,check_dependencies,read_dependency_sources}.md; mkdocs.yml explicit nav; AGENTS.md:15 wording |
 | MCP Server | Operational | `roadmap.md:31` Phase 1 COMPLETE; stdio transport per `openspec/specs/mcp-server-bootstrap/spec.md:9`; `SourcesMcpServerKt` + tool registration |
 | Skills | Evolving | one skill artifact (`src/main/skills/read-dependency-sources/SKILL.md`) describing the three-tool workflow; per-skill/per-tool pages deferred to Phase 5 item 5 |
 | CAS | Evolving | `DependencySourcesDownloader.kt:115,146` atomic moves; `norm-v1-<rawCasKey>` keys; `roadmap.md:58,96,151` Phase 2a/2b + CAS cleanup COMPLETE; indices deferred (Virtual Searching) |
@@ -48,7 +48,7 @@ Run the full suite (`test integrationTest`) together for any change; integration
 
 ## Documentation
 
-The documentation site is built with mkdocs-material + mike (`python -m mkdocs build --strict` must pass with zero warnings). After changing tool descriptions or structure in Kotlin source, run `./gradlew :updateToolsList` (wiring is still `[todo]` until Phase 5 Item 5) to sync `docs/tools/*.md`.
+The documentation site is built with mkdocs-material + mike (`python -m mkdocs build --strict` must pass with zero warnings). After changing tool descriptions or structure in Kotlin source, run `./gradlew :updateToolsList` (verified by `:verifyToolsList`, wired into `check` via `build.gradle.kts:47-49`) to sync `docs/tools/*.md`.
 
 ## License
 

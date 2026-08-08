@@ -183,8 +183,9 @@ or that provides query-based access to sources.
    Currently the project vision must be assembled from `GAP_ANALYSIS.md`, individual specs, and
    project memory.
 
-5. **`docs/tools/*.md` auto-generation** — Wire the `updateToolsList` Gradle task so tool
-   documentation stays in sync with code changes (marked `[todo]` in project memory).
+5. **`docs/tools/*.md` auto-generation** — COMPLETE — The `2026-08-07-tool-documentation-auto-generation` change
+   (archived at `openspec/changes/archive/2026-08-07-tool-documentation-auto-generation/`) wires the `updateToolsList`
+   Gradle task so tool documentation stays in sync with code changes.
 
 ---
 
@@ -223,6 +224,6 @@ dependencies on Phase 0 for correct compilation of integration tests.
 
 ## Recommended Next OpenSpec Proposal
 
-**Phases 0, 1, 2a, 2b, and most of Phases 3–5 are complete.** Phase 3 items 1 and 3 (`read_sources`, scope-aware `check_dependencies`), Phase 4 items 2–4 (background CAS cleanup, error message sanitization, improved diagnostic output), and Phase 5 items 1–3 (integration test robustness, parallelism enforcement tests, manifest deserialization safety tests) are done; Phase 4 item 1 (cache boundedness), Phase 5 items 4–5, and Phase 6 remain.
+**Phases 0, 1, 2a, 2b, and most of Phases 3–5 are complete.** Phase 3 items 1 and 3 (`read_sources`, scope-aware `check_dependencies`), Phase 4 items 2–4 (background CAS cleanup, error message sanitization, improved diagnostic output), and Phase 5 items 1–5 (integration test robustness, parallelism enforcement tests, manifest deserialization safety tests, project-level documentation, `docs/tools/*.md` auto-generation) are done; Phase 4 item 1 (cache boundedness) and Phase 6 remain.
 
-The next proposal is Phase 5 item 5: **`docs/tools/*.md` auto-generation** — wire the `updateToolsList` Gradle task so tool documentation stays in sync with code changes (marked `[todo]` in project memory). Note that server-side search (`search_sources`) has been deferred as search remains agent-side.
+The next OpenSpec proposal designation is **pending** — Phase 5 item 5 (`docs/tools/*.md` auto-generation) is now COMPLETE via the `2026-08-07-tool-documentation-auto-generation` change (archived at `openspec/changes/archive/2026-08-07-tool-documentation-auto-generation/`), so the previously recommended next proposal is no longer open; selecting the next proposal is a user decision. Note that server-side search (`search_sources`) has been deferred as search remains agent-side.
