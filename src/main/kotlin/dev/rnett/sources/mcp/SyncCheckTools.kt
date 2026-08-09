@@ -57,6 +57,10 @@ class SyncCheckTools(
             )
             val manifest = sessionView.manifest
             val output = buildString {
+                if (sessionView.warning != null) {
+                    appendLine(sessionView.warning)
+                    appendLine()
+                }
                 appendLine("## Dependencies Synced")
                 appendLine()
                 appendLine("viewPath: ${sessionView.sourcesDir.toAbsolutePath().normalize()}")
@@ -67,7 +71,7 @@ class SyncCheckTools(
                 appendLine("scopes: ${manifest.scopes.ifEmpty { listOf("(all)") }.joinToString(", ")}")
                 appendFailedDependencies(manifest.failedDependencies)
             }
-            successResult(output, manifest.failedDependencies)
+            successResult(output, manifest.failedDependencies, warning = sessionView.warning)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

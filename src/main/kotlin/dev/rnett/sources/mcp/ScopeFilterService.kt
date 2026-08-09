@@ -18,8 +18,8 @@ import java.nio.file.Path
  *
  * Synthetic build scopes (`build:gradlePlugins`, `build:mavenExtensions`) are an intentional
  * documented deviation per Invariant #32: they use exact case-sensitive full-name matching only
- * (no suffix rewrite) and are exempt from user suffix filtering. They are yielded only when
- * `includeBuildProvenance` is active.
+ * (no suffix rewrite) and are exempt from user suffix filtering. They are yielded whenever a sync
+ * is build-aware (unconditional Gradle discovery when ORT detects Gradle-managed files).
  *
  * View selection ([matchesScopeRule]) is exact, case-sensitive, order-independent set equality when a
  * non-empty scope set is requested, and matches every variant when the requested set is empty.

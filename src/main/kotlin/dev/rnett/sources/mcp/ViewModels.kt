@@ -62,6 +62,8 @@ data class SessionView(
     val baseDir: Path,
     val sourcesDir: Path,
     val manifest: ViewManifest,
+    /** Optional sanitized, path-free supplementary-discovery warning surfaced to the client. */
+    val warning: String? = null,
 )
 
 data class ViewCacheKey(

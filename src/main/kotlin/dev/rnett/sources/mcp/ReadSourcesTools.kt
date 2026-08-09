@@ -106,7 +106,11 @@ class ReadSourcesTools(
                 scopes = scopes,
                 mode = mode,
             )
-            successResult(render(sessionView), sessionView.manifest.failedDependencies)
+            successResult(
+                render(sessionView),
+                sessionView.manifest.failedDependencies,
+                warning = sessionView.warning,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -123,6 +127,10 @@ class ReadSourcesTools(
         val manifest = sessionView.manifest
         val coordinates = manifest.dependencies.map { it.id }.sorted().take(MAX_RENDERED_DEPENDENCIES)
         return buildString {
+            if (sessionView.warning != null) {
+                appendLine(sessionView.warning)
+                appendLine()
+            }
             appendLine("## Dependency Sources Ready")
             appendLine()
             appendLine("viewPath: ${sessionView.sourcesDir.toAbsolutePath().normalize()}")

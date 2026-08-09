@@ -46,20 +46,15 @@ class SupplementSafetyTest {
     fun uncPathRejectedBeforePathOf() {
         assertTrue(isUncPathPrefix("\\\\server\\share"))
         assertTrue(isUncPathPrefix("//server/share"))
-        // Gradle service validates UNC before Path.of
-        val svc = GradlePluginSupplementService()
-        val out = mutableMapOf<String, String>()
-        svc.parsePluginsBlock("plugins { id(\"\\\\\\\\evil\") version \"1.0\" }", out)
-        assertTrue(out.keys.none { isUncPathPrefix(it) })
+        // buildEnvironment mapping rejects UNC group/name coordinates.
+        assertTrue(toPackageFromCoordinate("\\\\server\\share:name:1.0") == null)
     }
 
     @Test
     fun lengthGuardEnforced() {
         val long = "a".repeat(600)
-        val svc = GradlePluginSupplementService()
-        val out = mutableMapOf<String, String>()
-        svc.parsePluginsBlock("plugins { id(\"$long\") version \"1.0\" }", out)
-        assertTrue(out.isEmpty())
+        // Over-long group coordinate is rejected by package mapping (defensive bound).
+        assertTrue(toPackageFromCoordinate("$long:name:1.0") == null)
     }
 
     @Test

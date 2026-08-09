@@ -97,7 +97,11 @@ internal fun errorResult(error: ToolError) = CallToolResult(
     isError = true,
 )
 
-internal fun successResult(text: String, failedDependencies: List<FailedDependency>) = CallToolResult(
+internal fun successResult(
+    text: String,
+    failedDependencies: List<FailedDependency>,
+    warning: String? = null,
+) = CallToolResult(
     content = listOf(TextContent(text)),
     structuredContent = buildJsonObject {
         put("status", "success")
@@ -108,6 +112,9 @@ internal fun successResult(text: String, failedDependencies: List<FailedDependen
                     put("reason", failure.reason.name)
                 }
             }
+        }
+        if (warning != null) {
+            put("warning", warning)
         }
     },
 )

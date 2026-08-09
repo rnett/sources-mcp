@@ -130,6 +130,32 @@ class SyncCheckToolsTest {
     }
 
     @Test
+    fun syncRendersWarningAboveOutputAndThreadsToStructuredPayload() = runTest {
+        val root = tempDir.toAbsolutePath().normalize().toString()
+        val sanitized = "Gradle build dependencies unavailable"
+        val warning = "Warning: Gradle build dependencies unavailable (PARSE): $sanitized"
+        val manifest = ViewManifest("s", "now", root, emptySet(), "hash", emptyList())
+        coEvery { viewService.sync(any(), any(), any()) } returns
+            SessionView("s", tempDir, tempDir.resolve("sources"), manifest, warning = warning)
+
+        val result = tools.executeSync(arguments(root))
+
+        assertFalse(result.isError == true)
+        val markdown = result.markdown()
+        assertTrue(
+            markdown.startsWith("$warning\n\n## Dependencies Synced"),
+            "warning must render above the sync output, got: $markdown",
+        )
+        assertTrue(markdown.contains("(PARSE)"))
+        assertFalse(
+            markdown.lineSequence().first().contains(root),
+            "warning line must not leak the project root path",
+        )
+        assertEquals(warning, result.structuredContent?.get("warning")?.jsonPrimitive?.content)
+        assertEquals("success", result.structuredContent?.get("status")?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun noArgumentsAndBlankRootAreDisjointForSyncAndCheck() = runTest {
         val blank = buildJsonObject { put("projectRoot", " ") }
         listOf(

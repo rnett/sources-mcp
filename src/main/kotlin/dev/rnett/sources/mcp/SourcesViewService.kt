@@ -102,26 +102,48 @@ class SourcesViewService(
             )
             val filteredPrimary = scopeFilterService.filterPackagesByScopes(analyzeResult.result, scopes)
             // Supplementary discovery reuses single managedFiles scan (Invariant #29) — no findManagedFiles() call.
-            val supplementaryPackages: List<Package> = if (options.includeBuildProvenance) {
-                try {
-                    val gradlePkgs = gradleSupplementService.discover(projectRoot, analyzeResult.managedFiles)
-                    val mavenPkgs = mavenSupplementService.discover(projectRoot, analyzeResult.managedFiles)
-                    val combined = (gradlePkgs + mavenPkgs).distinctBy { it.id }
-                    // Synthetic scopes use exact matching (Invariant #32). When user filters, only yield if synthetic scope exactly requested.
-                    if (scopes.isEmpty()) combined
-                    else {
-                        val gradleIds = gradlePkgs.map { it.id }.toSet()
-                        combined.filter { pkg ->
-                            val syntheticScope = if (pkg.id in gradleIds) ScopeFilterService.GRADLE_PLUGINS_SCOPE else ScopeFilterService.MAVEN_EXTENSIONS_SCOPE
-                            scopes.contains(syntheticScope)
-                        }
-                    }
+            // Trigger is ORT detection only: if findManagedFiles yields zero Gradle-managed files the
+            // discovery short-circuits to empty with no subprocess, no warning, and no synthesized scope.
+            val gradleDetected = analyzeResult.managedFiles.managedFiles.keys.any { it.descriptor.id == "Gradle" }
+            var supplementaryWarning: String? = null
+            val supplementaryPackages: List<Package> = if (gradleDetected) {
+                val gradlePkgs = when (val result = try {
+                    gradleSupplementService.resolve(projectRoot)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    logger.warn("Supplementary discovery failed", e)
+                    logger.warn("Supplementary Gradle discovery failed", e)
                     // Path-free: do not propagate filesystem paths (Invariant #24)
+                    BuildEnvironmentResult.Failure(
+                        BuildEnvironmentFailureReason.PARSE,
+                        "Gradle build dependencies unavailable",
+                    )
+                }) {
+                    is BuildEnvironmentResult.Success -> result.packages
+                    is BuildEnvironmentResult.Failure -> {
+                        // Non-fatal: degrade to empty plus a sanitized, path-free warning.
+                        supplementaryWarning =
+                            "Warning: Gradle build dependencies unavailable (${result.reason}): ${result.sanitizedMessage}"
+                        emptyList()
+                    }
+                }
+                val mavenPkgs = try {
+                    mavenSupplementService.discover(projectRoot, analyzeResult.managedFiles)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.warn("Supplementary Maven discovery failed", e)
                     emptyList()
+                }
+                val combined = (gradlePkgs + mavenPkgs).distinctBy { it.id }
+                // Synthetic scopes use exact matching (Invariant #32). When user filters, only yield if synthetic scope exactly requested.
+                if (scopes.isEmpty()) combined
+                else {
+                    val gradleIds = gradlePkgs.map { it.id }.toSet()
+                    combined.filter { pkg ->
+                        val syntheticScope = if (pkg.id in gradleIds) ScopeFilterService.GRADLE_PLUGINS_SCOPE else ScopeFilterService.MAVEN_EXTENSIONS_SCOPE
+                        scopes.contains(syntheticScope)
+                    }
                 }
             } else emptyList()
             val filteredPackages = filteredPrimary + supplementaryPackages
@@ -176,6 +198,7 @@ class SourcesViewService(
                     baseDir = baseDir,
                     sourcesDir = sourcesDir,
                     manifest = manifest,
+                    warning = supplementaryWarning,
                 )
                 viewCacheManager.putView(cacheKey, sessionView)
                 sessionView

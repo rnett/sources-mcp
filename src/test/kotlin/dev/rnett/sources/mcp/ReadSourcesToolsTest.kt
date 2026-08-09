@@ -120,6 +120,31 @@ class ReadSourcesToolsTest {
     }
 
     @Test
+    fun warningRendersAboveOutputAndIsThreadedToStructuredPayload() = runTest {
+        val sanitized = "Gradle buildEnvironment timed out"
+        val warning = "Warning: Gradle build dependencies unavailable (TIMEOUT): $sanitized"
+        coEvery { viewService.sync(any(), any(), any()) } returns sessionView(emptyList(), warning = warning)
+
+        val result = tools.execute(arguments())
+
+        assertFalse(result.isError == true)
+        val markdown = result.markdown()
+        assertTrue(
+            markdown.startsWith("$warning\n\n## Dependency Sources Ready"),
+            "warning must render above the view output, got: $markdown",
+        )
+        // Gap 8: the rendered warning line carries the reason token and the sanitized message, path-free.
+        assertTrue(markdown.contains("(TIMEOUT)"))
+        assertTrue(markdown.contains(sanitized))
+        assertFalse(
+            markdown.lineSequence().first().contains(tempDir.toAbsolutePath().normalize().toString()),
+            "warning line must not leak the project root path",
+        )
+        assertEquals("success", result.structuredContent?.get("status")?.jsonPrimitive?.content)
+        assertEquals(warning, result.structuredContent?.get("warning")?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun orderedProjectRootValidationRejectsBeforeServiceInvocation() = runTest {
         val cases = listOf(
             Triple("x".repeat(4097), "projectRoot exceeds 4096 characters", ErrorCodes.PROJECT_ROOT_TOO_LONG),
@@ -218,6 +243,7 @@ class ReadSourcesToolsTest {
         coordinates: List<String>,
         scopes: Set<String> = emptySet(),
         failedDependencies: List<FailedDependency> = emptyList(),
+        warning: String? = null,
     ): SessionView {
         val baseDir = tempDir.resolve("view")
         return SessionView(
@@ -242,6 +268,7 @@ class ReadSourcesToolsTest {
                 },
                 failedDependencies = failedDependencies,
             ),
+            warning = warning,
         )
     }
 

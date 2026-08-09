@@ -8,5 +8,4 @@ data class DependencyRequestOptions(
     val includes: Includes = Includes.EMPTY,
     val analyzeSetupPyInsecurely: Boolean = false,
     val packageManagerOptions: Map<String, Map<String, String>> = emptyMap(),
-    val includeBuildProvenance: Boolean = false
 )
