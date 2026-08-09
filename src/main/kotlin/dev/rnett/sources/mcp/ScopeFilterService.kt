@@ -16,14 +16,30 @@ import java.nio.file.Path
  * matches requested `implementation`; a recorded `implementationx` does not. An empty requested set
  * means no filtering (every dependency is included).
  *
+ * Synthetic build scopes (`build:gradlePlugins`, `build:mavenExtensions`) are an intentional
+ * documented deviation per Invariant #32: they use exact case-sensitive full-name matching only
+ * (no suffix rewrite) and are exempt from user suffix filtering. They are yielded only when
+ * `includeBuildProvenance` is active.
+ *
  * View selection ([matchesScopeRule]) is exact, case-sensitive, order-independent set equality when a
  * non-empty scope set is requested, and matches every variant when the requested set is empty.
  */
 class ScopeFilterService {
 
+    companion object {
+        const val GRADLE_PLUGINS_SCOPE = "build:gradlePlugins"
+        const val MAVEN_EXTENSIONS_SCOPE = "build:mavenExtensions"
+        val SYNTHETIC_SCOPES = setOf(GRADLE_PLUGINS_SCOPE, MAVEN_EXTENSIONS_SCOPE)
+        private const val SYNTHETIC_PREFIX = "build:"
+
+        /** Upstream ORT alias for synthetic build scopes (Phase 2). Internal `build:` remains canonical. */
+        const val UPSTREAM_BUILDSCRIPT_PREFIX = "buildscript:"
+    }
+
     /**
      * Returns the packages whose recorded dependency scopes include at least one requested scope
-     * (or all packages when [scopes] is empty).
+     * (or all packages when [scopes] is empty). Synthetic `build:` scopes use exact case-sensitive
+     * matching only; user scopes use suffix predicate.
      */
     fun filterPackagesByScopes(
         result: AnalyzerResult,
@@ -36,11 +52,20 @@ class ScopeFilterService {
             allDepsWithScopes.filter { (_, depScopes) ->
                 depScopes.any { depScope ->
                     scopes.any { userScope ->
-                        depScope == userScope || depScope.endsWith(":$userScope")
+                        matchesScopeFilter(depScope, userScope)
                     }
                 }
             }.map { it.first }
         }
+    }
+
+    internal fun matchesScopeFilter(depScope: String, userScope: String): Boolean {
+        // Synthetic build scopes: exact case-sensitive full-name matching only (Invariant #32).
+        if (depScope.startsWith(SYNTHETIC_PREFIX)) {
+            return depScope == userScope
+        }
+        // User scopes: suffix predicate.
+        return depScope == userScope || depScope.endsWith(":$userScope")
     }
 
     /**

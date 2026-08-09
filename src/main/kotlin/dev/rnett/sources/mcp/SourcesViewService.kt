@@ -5,6 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.ossreviewtoolkit.model.Package
@@ -54,6 +56,8 @@ class SourcesViewService(
     private val platformLinkService: PlatformLinkService = PlatformLinkService(
         contentDedupCalculator = contentDedupCalculator,
     ),
+    private val gradleSupplementService: GradlePluginSupplementService = GradlePluginSupplementService(),
+    private val mavenSupplementService: MavenBuildPluginService = MavenBuildPluginService(),
 ) {
     private val logger = LoggerFactory.getLogger(SourcesViewService::class.java)
     private val json = Json { prettyPrint = true }
@@ -81,7 +85,6 @@ class SourcesViewService(
         options: DependencyRequestOptions = DependencyRequestOptions(),
     ): SessionView {
         val cacheKey = ViewCacheKey.create(projectRoot, scopes)
-        // Evict from in-memory cache only when analysis needs refreshing; REDOWNLOAD_SOURCES reuses cached analysis.
         if (mode == SyncMode.REFRESH_ANALYSIS || mode == SyncMode.FULL_REFRESH) {
             viewCacheManager.evictBothCaches(cacheKey)
         }
@@ -97,14 +100,38 @@ class SourcesViewService(
                 options = options,
                 force = mode == SyncMode.REFRESH_ANALYSIS || mode == SyncMode.FULL_REFRESH
             )
-            val filteredPackages = scopeFilterService.filterPackagesByScopes(analyzeResult.result, scopes)
+            val filteredPrimary = scopeFilterService.filterPackagesByScopes(analyzeResult.result, scopes)
+            // Supplementary discovery reuses single managedFiles scan (Invariant #29) — no findManagedFiles() call.
+            val supplementaryPackages: List<Package> = if (options.includeBuildProvenance) {
+                try {
+                    val gradlePkgs = gradleSupplementService.discover(projectRoot, analyzeResult.managedFiles)
+                    val mavenPkgs = mavenSupplementService.discover(projectRoot, analyzeResult.managedFiles)
+                    val combined = (gradlePkgs + mavenPkgs).distinctBy { it.id }
+                    // Synthetic scopes use exact matching (Invariant #32). When user filters, only yield if synthetic scope exactly requested.
+                    if (scopes.isEmpty()) combined
+                    else {
+                        val gradleIds = gradlePkgs.map { it.id }.toSet()
+                        combined.filter { pkg ->
+                            val syntheticScope = if (pkg.id in gradleIds) ScopeFilterService.GRADLE_PLUGINS_SCOPE else ScopeFilterService.MAVEN_EXTENSIONS_SCOPE
+                            scopes.contains(syntheticScope)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.warn("Supplementary discovery failed", e)
+                    // Path-free: do not propagate filesystem paths (Invariant #24)
+                    emptyList()
+                }
+            } else emptyList()
+            val filteredPackages = filteredPrimary + supplementaryPackages
+            val supplementaryIds = supplementaryPackages.map { it.id }.toSet()
             val potentiallyKmp = KmpPlatformSuffixes.hasAnyPlatformSuffix(
                 filteredPackages.map { it.id.name },
             )
             val sessionId = UUID.randomUUID().toString()
             val baseDir = env.viewsDir.resolve(sessionId)
             val sourcesDir = baseDir.resolve("sources")
-            // Reuse managed files from analyzeDependencies to avoid a duplicate findManagedFiles call (Invariant #29).
             val depHash = dependencyAnalyzer.computeDepHash(projectRoot, analyzeResult.managedFiles)
             try {
                 baseDir.createDirectories()
@@ -122,6 +149,7 @@ class SourcesViewService(
                 val manifest = try {
                     val (dependencies, failedDependencies) = downloadAndLinkDependencies(
                         packages = filteredPackages,
+                        supplementaryIds = supplementaryIds,
                         sourcesDir = sourcesDir,
                         redownload = mode == SyncMode.REDOWNLOAD_SOURCES || mode == SyncMode.FULL_REFRESH,
                         deduplicate = potentiallyKmp,
@@ -134,6 +162,7 @@ class SourcesViewService(
                         depHash = depHash,
                         dependencies = dependencies,
                         failedDependencies = failedDependencies,
+                        hasSupplementary = supplementaryIds.isNotEmpty() && dependencies.any { it.isSupplementary }
                     ).also { completedManifest ->
                         baseDir.resolve("manifest.json").writeText(
                             json.encodeToString(ViewManifest.serializer(), completedManifest)
@@ -163,13 +192,16 @@ class SourcesViewService(
 
     private suspend fun downloadAndLinkDependencies(
         packages: List<Package>,
+        supplementaryIds: Set<org.ossreviewtoolkit.model.Identifier> = emptySet(),
         sourcesDir: Path,
         redownload: Boolean,
         deduplicate: Boolean,
     ): Pair<List<ViewDependency>, List<FailedDependency>> = coroutineScope {
-        val results = packages.chunked(parallelism.coerceAtLeast(1)).flatMap { chunk ->
-            chunk.map { pkg ->
-                async {
+        val parallelismBound = parallelism.coerceAtLeast(1)
+        val downloadSemaphore = Semaphore(parallelismBound)
+        val results = packages.map { pkg ->
+            async {
+                downloadSemaphore.withPermit {
                     try {
                         val casPath = withContext(Dispatchers.IO) {
                             downloader.downloadSources(pkg, forceRedownload = redownload)
@@ -184,6 +216,7 @@ class SourcesViewService(
                             namespace = pkg.id.namespace,
                             name = pkg.id.name,
                             version = pkg.id.version,
+                            isSupplementary = pkg.id in supplementaryIds
                         )
                         DownloadedArtifact(dependency, casPath) to null
                     } catch (e: CancellationException) {
@@ -200,8 +233,8 @@ class SourcesViewService(
                         null to FailedDependency(pkg.id.toCoordinates(), reason)
                     }
                 }
-            }.awaitAll()
-        }
+            }
+        }.awaitAll()
         val downloaded = results.mapNotNull { it.first }
         val downloadFailures = results.mapNotNull { it.second }
         val plans = if (deduplicate) {
@@ -209,9 +242,10 @@ class SourcesViewService(
         } else {
             downloaded.map { ArtifactLinkPlan.FullDirectory(it.dependency, it.casPath) }
         }
-        val materialized = plans.chunked(parallelism.coerceAtLeast(1)).flatMap { chunk ->
-            chunk.map { plan ->
-                async {
+        val materializeSemaphore = Semaphore(parallelismBound)
+        val materialized = plans.map { plan ->
+            async {
+                materializeSemaphore.withPermit {
                     try {
                         materializeFn(plan, sourcesDir)
                         platformLinkService.manifestDependency(plan) to null
@@ -223,8 +257,8 @@ class SourcesViewService(
                         null to FailedDependency(plan.dependency.id, DependencyFailureReason.INTERNAL)
                     }
                 }
-            }.awaitAll()
-        }
+            }
+        }.awaitAll()
         val dependencies = materialized.mapNotNull { it.first }
         val materializeFailures = materialized.mapNotNull { it.second }
         dependencies to (downloadFailures + materializeFailures)

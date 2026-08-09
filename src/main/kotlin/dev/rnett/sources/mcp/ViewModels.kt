@@ -37,6 +37,7 @@ data class ViewManifest(
     val depHash: String,
     val dependencies: List<ViewDependency>,
     val failedDependencies: List<FailedDependency> = emptyList(),
+    val hasSupplementary: Boolean = false
 )
 
 @Serializable
@@ -53,6 +54,7 @@ data class ViewDependency(
     val name: String,
     val version: String,
     val dedup: ArtifactDedupMetadata? = null,
+    val isSupplementary: Boolean = false
 )
 
 data class SessionView(

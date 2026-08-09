@@ -39,7 +39,6 @@ class ViewStalenessChecker(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Ordinary hash failures remain the specified non-error empty-hash result.
             return StalenessCheck(
                 viewExists = false,
                 fresh = false,
@@ -55,8 +54,6 @@ class ViewStalenessChecker(
 
         val candidates = mutableListOf<ViewManifest>()
 
-        // In-memory cache: entries whose normalized root matches, whose view directory still exists
-        // (dead entries are evicted), and whose scope set matches the scope rule. A check never adds entries.
         for ((key, view) in viewCacheManager.cacheEntriesSnapshot()) {
             if (key.normalizedProjectRoot != normalizedRoot) continue
             if (!view.isValid()) {
@@ -68,8 +65,6 @@ class ViewStalenessChecker(
             candidates += view.manifest
         }
 
-        // On-disk scan: view directories whose manifest passes the existing safety validation, whose
-        // resolved project root matches, and whose scope set matches the scope rule.
         val viewsDir = env.viewsDir
         if (viewsDir.exists() && viewsDir.isDirectory()) {
             candidates += scanViewManifests(viewsDir, normalizedRoot, scopes)
@@ -86,16 +81,11 @@ class ViewStalenessChecker(
             )
         }
 
-        // Collapse candidates sharing a sessionId into one; the on-disk manifest is authoritative on
-        // any divergence, so later (on-disk) entries overwrite earlier (cached) ones.
         val bySession = LinkedHashMap<String, ViewManifest>()
         for (manifest in candidates) {
             bySession[manifest.sessionId] = manifest
         }
 
-        // Winner = greatest (parsed Instant timestamp, lexicographically greater sessionId).
-        // Timestamps are compared chronologically, never as raw strings; unparseable timestamps rank
-        // as Instant.EPOCH; sessionIds are unique, so the order is total with exactly one winner.
         val winner = bySession.values.maxWithOrNull(
             compareBy<ViewManifest> { parseTimestamp(it.timestamp) }
                 .thenBy { it.sessionId }
@@ -127,10 +117,6 @@ class ViewStalenessChecker(
     private fun parseTimestamp(timestamp: String): Instant =
         runCatching { Instant.parse(timestamp) }.getOrDefault(Instant.EPOCH)
 
-    /**
-     * Scans on-disk view directories under [viewsDir] for manifests of [normalizedRoot] matching
-     * [scopes]; every `projectRoot` string passes [validateManifestPath] before any `Path.of`/`resolve`.
-     */
     internal fun scanViewManifests(
         viewsDir: Path,
         normalizedRoot: Path,
@@ -160,9 +146,6 @@ class ViewStalenessChecker(
                 continue
             }
 
-            // Safety validation: reject UNC paths (both `\\` and `//` prefixes), overlength strings,
-            // and non-local paths. All checks run on the raw deserialized string before any `Path.of`
-            // or `resolve` construction (Invariant #17).
             if (!validateManifestPath(manifest.projectRoot)) continue
 
             val resolved = runCatching {
@@ -171,7 +154,6 @@ class ViewStalenessChecker(
 
             if (resolved != normalizedRoot.toString()) continue
 
-            // Scope rule: exact set equality when scoped, all variants when empty.
             if (scopeFilterService.matchesScopeRule(manifest.scopes, scopes)) {
                 candidates += manifest
             }
@@ -180,11 +162,6 @@ class ViewStalenessChecker(
         return candidates
     }
 
-    /**
-     * Shared manifest-path safety guard (Invariant #17): returns true only when [raw] is a well-formed
-     * absolute local path of at most [MAX_PROJECT_ROOT_LENGTH] characters that is not a UNC path.
-     * Operates on the raw string before any `Path.of`/`Files.list`/`resolve` construction.
-     */
     internal fun validateManifestPath(raw: String): Boolean {
         if (raw.length > MAX_PROJECT_ROOT_LENGTH) return false
         if (isUncPathPrefix(raw)) return false
