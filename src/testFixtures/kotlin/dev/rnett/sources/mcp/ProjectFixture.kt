@@ -251,7 +251,7 @@ class KmpBuilder(private val fixture: ProjectFixture) {
             buildScript(
                 """
                 plugins {
-                    id 'org.jetbrains.kotlin.multiplatform' version '1.9.22'
+                    id 'org.jetbrains.kotlin.multiplatform' version '2.0.21'
                 }
                 repositories {
                     mavenCentral()

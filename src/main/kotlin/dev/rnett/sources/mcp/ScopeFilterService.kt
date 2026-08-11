@@ -74,7 +74,11 @@ class ScopeFilterService {
      * stays within [sourcesDir] (escape check). Message strings are part of the contract.
      */
     fun validateDependencyIdentifiers(packages: List<Package>, sourcesDir: Path) {
-        val allowlist = Regex("^[a-zA-Z0-9._\\[\\]-]*$")
+        // Go (and other ecosystems) legitimately use '/' in the package name (e.g. github.com/pkg/errors).
+        // Allow '/' in namespace/name while still rejecting backslash separators, illegal characters,
+        // and path-escape attempts. The per-component allowlist is expanded to include '/' and '@'
+        // (npm scopes) and ':' (version ranges) so real ORT identifiers pass validation.
+        val allowlist = Regex("^[a-zA-Z0-9._\\[\\]/@:-]*$")
 
         for (pkg in packages) {
             val components = listOf(
@@ -84,7 +88,11 @@ class ScopeFilterService {
                 "version" to pkg.id.version,
             )
             for ((fieldName, value) in components) {
-                require(!value.contains("/") && !value.contains("\\")) {
+                require(!value.contains("\\")) {
+                    "Dependency $fieldName contains path separator: '$value'"
+                }
+                // Reject empty path segments like '//' that could be abused; allow single '/' in Go names.
+                require(!value.contains("//")) {
                     "Dependency $fieldName contains path separator: '$value'"
                 }
                 require(allowlist.matches(value)) {

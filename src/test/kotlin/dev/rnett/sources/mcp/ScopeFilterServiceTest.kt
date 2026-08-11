@@ -111,10 +111,14 @@ class ScopeFilterServiceTest {
         val valid = makePkg(Identifier("Maven", "com.example", "good-lib", "1.0.0"))
         service.validateDependencyIdentifiers(listOf(valid), sourcesDir)
 
-        // Path separator in a field must be rejected.
-        val slashName = makePkg(Identifier("Maven", "com.example", "bad/name", "1.0.0"))
+        // Go-style name with single '/' (e.g. github.com/pkg/errors) must be accepted.
+        val goStyle = makePkg(Identifier("Go", "", "github.com/pkg/errors", "0.9.1"))
+        service.validateDependencyIdentifiers(listOf(goStyle), sourcesDir)
+
+        // Double slash must be rejected (path separator abuse).
+        val doubleSlash = makePkg(Identifier("Maven", "com.example", "bad//name", "1.0.0"))
         assertFailsWith<IllegalArgumentException> {
-            service.validateDependencyIdentifiers(listOf(slashName), sourcesDir)
+            service.validateDependencyIdentifiers(listOf(doubleSlash), sourcesDir)
         }
 
         // Characters outside the allowlist must be rejected.

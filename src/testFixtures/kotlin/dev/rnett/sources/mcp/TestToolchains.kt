@@ -63,6 +63,29 @@ fun bombomAvailable(): Boolean = isToolAvailable("bombom", listOf("--help"))
 fun dartAvailable(): Boolean =
     isToolAvailable(if (isWindowsOs()) "dart.bat" else "dart", listOf("--version"))
 
+/**
+ * Probes for Bundler (Ruby). ORT's Bundler manager requires a Gemfile/Gemfile.lock and a JRuby runtime;
+ * the probe gates on the host `bundle` binary via `bundle --version` (or `bundle.bat` on Windows).
+ */
+fun bundlerAvailable(): Boolean =
+    isToolAvailable(if (isWindowsOs()) "bundle.bat" else "bundle", listOf("--version"))
+
+/**
+ * Alias for [bundlerAvailable] — some scripts refer to the binary as `bundler`.
+ */
+fun bundleAvailable(): Boolean = bundlerAvailable()
+
+/**
+ * Probes for SBT (Scala). ORT's SBT manager shells out to `sbt` to generate POMs.
+ */
+fun sbtAvailable(): Boolean =
+    isToolAvailable(if (isWindowsOs()) "sbt.bat" else "sbt", listOf("--version"))
+
+/**
+ * Probes for Stack (Haskell). ORT's Stack manager shells out to `stack`.
+ */
+fun stackAvailable(): Boolean = isToolAvailable("stack", listOf("--version"))
+
 private fun isWindowsOs(): Boolean =
     System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 

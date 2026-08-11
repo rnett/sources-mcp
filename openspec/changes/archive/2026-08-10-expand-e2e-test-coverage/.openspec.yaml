@@ -1,0 +1,25 @@
+# Change metadata for expand-e2e-test-coverage.
+#
+# Expands E2E/integration test coverage: promotes Go, Bundler, Composer, Pub, SBT,
+# and Stack to full detect -> download -> CAS-normalize coverage (Phases 1-7) and
+# provisions their CI toolchains (Phase 0, implemented immediately in
+# .github/workflows/ci.yaml - toolchain setup + version-smoke gate).
+#
+# NOTE on depends_on: this change deliberately records NO hard depends_on on
+# self-contained-tool-provisioning. The add-now scope (Phases 1-7) proceeds now and is
+# NOT gated on that blocked change. The dependency applies only to the later promotion
+# of the DEFER-BLOCKED ecosystems (Python/PIP full download, NuGet, Mix, ReBar3, Bazel),
+# which require helper binaries via self-contained-tool-provisioning (blocked on ORT
+# #12279); that relationship is recorded as prose in design.md and as a Phase 7 backlog
+# item, not as a prerequisite that would block the add-now scope.
+schema: spec-driven
+id: expand-e2e-test-coverage
+name: expand-e2e-test-coverage
+title: Expand E2E test coverage and provision CI toolchains
+description: Expand E2E/integration test coverage across ecosystems and provision CI toolchains for add-now ecosystems.
+status: draft
+priority: high
+tags: [testing, ci, ecosystems]
+capabilities: [e2e-coverage, test-harness]
+skip_specs: false
+depends_on: []

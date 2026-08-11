@@ -27,6 +27,58 @@ jobs:
             21
             25
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: 'ruby'
+          bundler: 'latest'
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer
+
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@v1
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Setup Haskell Stack
+        uses: haskell-actions/setup@v2
+        with:
+          enable-stack: true
+          stack-no-global: true
+
+      - name: Verify toolchains
+        run: |
+          set -euo pipefail
+          java -version
+          node --version
+          npm --version
+          go version
+          cargo --version
+          ruby --version
+          bundle --version
+          composer --version
+          dart --version
+          sbt --version
+          stack --version
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:

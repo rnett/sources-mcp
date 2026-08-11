@@ -48,7 +48,6 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testNpmIntegration() {
-        Assumptions.assumeTrue(npmToolchainAvailable(), "npm toolchain not available; skipping")
         val project = testProject(tempDir.resolve("npm-project")) {
             npm {
                 name("test-npm")
@@ -158,7 +157,6 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testNpmWorkspacesWithoutSubpackageLockFilesFail() {
-        Assumptions.assumeTrue(npmToolchainAvailable(), "npm toolchain not available; skipping")
         val rootDir = tempDir.resolve("npm-workspaces")
         testProject(rootDir) {
             npm {
@@ -180,7 +178,6 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testNpmWorkspacesPositive() {
-        Assumptions.assumeTrue(npmToolchainAvailable(), "npm toolchain not available; skipping")
         val rootDir = tempDir.resolve("npm-workspaces-positive")
         testProject(rootDir) {
             npm {
@@ -268,7 +265,6 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testGoModIntegration() {
-        Assumptions.assumeTrue(goToolchainAvailable(), "Go toolchain not available; skipping")
         val project = testProject(tempDir.resolve("go-project")) {
             go {
                 moduleName("github.com/rnett/test")
@@ -289,7 +285,6 @@ class DependencyAnalyzerIntegrationTest {
 
     @Test
     fun testCargoIntegration() {
-        Assumptions.assumeTrue(cargoToolchainAvailable(), "Cargo toolchain not available; skipping")
         val project = testProject(tempDir.resolve("cargo-project")) {
             cargo {
                 name("test-cargo")

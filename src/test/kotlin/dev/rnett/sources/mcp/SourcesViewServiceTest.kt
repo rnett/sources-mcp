@@ -420,7 +420,7 @@ class SourcesViewServiceTest {
 
     @Test
     fun testRejectsPathSeparatorInDependencyName() = runTest {
-        val pkgId = makePkgId("sub/dir")
+        val pkgId = makePkgId("sub//dir")
         val pkg = makePkg(pkgId)
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
