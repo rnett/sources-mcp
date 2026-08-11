@@ -1,4 +1,4 @@
-package dev.rnett.sources.mcp
+﻿package dev.rnett.sources.mcp
 
 import io.mockk.coEvery
 import io.mockk.every
@@ -113,7 +113,7 @@ class KmpSuffixingIntegrationTest {
         val downloader = mockk<DependencySourcesDownloader>()
         val managedFiles = mockk<Analyzer.ManagedFileInfo>()
         every { managedFiles.managedFiles } returns emptyMap()
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(
             result = makeAnalyzerResult(common, platform),
             managedFiles = managedFiles,
         )

@@ -1,4 +1,4 @@
-package dev.rnett.sources.mcp
+﻿package dev.rnett.sources.mcp
 
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -128,7 +128,7 @@ class SourcesViewServiceTest {
         val analyzeResult = AnalyzeResult(result, mockMf)
 
         // Sync uses two-arg form; check uses single-arg form.
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns analyzeResult
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns analyzeResult
         every { analyzer.computeDepHash(any<Path>(), any()) } returns "hash-${pkgName}"
 
         val casKey = "hash-${pkgName}"
@@ -162,7 +162,7 @@ class SourcesViewServiceTest {
 
         assertEquals(view1.sessionId, view2.sessionId)
         assertEquals(view1.baseDir, view2.baseDir)
-        verify(exactly = 1) { analyzer.analyzeDependencies(tempDir, force = any()) }
+        verify(exactly = 1) { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -189,7 +189,7 @@ class SourcesViewServiceTest {
 
         val view2 = service.sync(tempDir, mode = SyncMode.REFRESH_ANALYSIS)
 
-        verify(exactly = 2) { analyzer.analyzeDependencies(tempDir, force = any()) }
+        verify(exactly = 2) { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) }
         coVerify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
         assertTrue(view2.manifest.depHash != view1.manifest.depHash, "fresh sync should produce different depHash when dependency files change")
         assertEquals(view2.manifest.depHash, hashAfter, "New view's depHash should match current file state")
@@ -203,7 +203,7 @@ class SourcesViewServiceTest {
 
         // REDOWNLOAD_SOURCES reuses cached analysis (second call with force=false hits cache)
         // but forces re-download of all sources.
-        verify(exactly = 2) { analyzer.analyzeDependencies(tempDir, force = any()) }
+        verify(exactly = 2) { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) }
         coVerify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
     }
 
@@ -213,7 +213,7 @@ class SourcesViewServiceTest {
         service.sync(tempDir)
         service.sync(tempDir, mode = SyncMode.FULL_REFRESH)
 
-        verify(exactly = 2) { analyzer.analyzeDependencies(tempDir, force = any()) }
+        verify(exactly = 2) { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) }
         coVerify(exactly = 2) { downloader.downloadSources(any(), forceRedownload = any()) }
     }
 
@@ -278,7 +278,7 @@ class SourcesViewServiceTest {
             testPkg to setOf(":app:testImplementation"),
             apiPkg to setOf(":app:api"),
         )
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-scope"
         val casDir = env.casDir.resolve("scope-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("scope")
@@ -302,7 +302,7 @@ class SourcesViewServiceTest {
             compilePkg to setOf("compile"),
             testPkg to setOf("test"),
         )
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-all"
         val casDir = env.casDir.resolve("all-scopes-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("all")
@@ -322,7 +322,7 @@ class SourcesViewServiceTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val result = makeAnalyzerResult(pkg to setOf("compile"))
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-unknown"
         val casDir = env.casDir.resolve("unknown-scope-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("unknown")
@@ -338,7 +338,7 @@ class SourcesViewServiceTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val result = AnalyzerResult.EMPTY
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-empty-result"
 
         val view = service.sync(tempDir)
@@ -365,7 +365,7 @@ class SourcesViewServiceTest {
             okPkg to setOf("compile"),
             failPkg to setOf("compile"),
         )
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-skip"
 
         val casDir = env.casDir.resolve("skip-hash").also { it.createDirectories() }
@@ -386,7 +386,7 @@ class SourcesViewServiceTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val result = makeAnalyzerResult(pkg to setOf("compile"))
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-unsafe"
         val casDir = env.casDir.resolve("unsafe-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("unsafe")
@@ -405,7 +405,7 @@ class SourcesViewServiceTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val result = makeAnalyzerResult(pkg to setOf("compile"))
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-traversal"
         val casDir = env.casDir.resolve("traversal-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("traversal")
@@ -425,7 +425,7 @@ class SourcesViewServiceTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val result = makeAnalyzerResult(pkg to setOf("compile"))
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-separator"
         val casDir = env.casDir.resolve("separator-hash").also { it.createDirectories() }
         casDir.resolve("File.kt").writeText("separator")
@@ -466,7 +466,7 @@ class SourcesViewServiceTest {
 
         // Now force refresh so we get past the early return, then throw
         val exception = RuntimeException("Simulated ORT analysis failure")
-        every { analyzer.analyzeDependencies(tempDir, force = true) } throws exception
+        every { analyzer.analyzeDependencies(any(), any(), true, any(), any()) } throws exception
 
         assertFailsWith<RuntimeException> {
             service.sync(tempDir, mode = SyncMode.REFRESH_ANALYSIS)
@@ -527,7 +527,7 @@ class SourcesViewServiceTest {
         setupSyncScenario("full-refresh-lib")
         service.sync(tempDir, mode = SyncMode.FULL_REFRESH)
 
-        verify(exactly = 1) { analyzer.analyzeDependencies(tempDir, force = true) }
+        verify(exactly = 1) { analyzer.analyzeDependencies(any(), any(), true, any(), any()) }
         coVerify(exactly = 1) { downloader.downloadSources(any(), forceRedownload = true) }
     }
 
@@ -537,7 +537,7 @@ class SourcesViewServiceTest {
         val view = service.sync(tempDir, mode = SyncMode.REFRESH_ANALYSIS)
 
         assertNotNull(view)
-        verify(exactly = 1) { analyzer.analyzeDependencies(tempDir, force = true) }
+        verify(exactly = 1) { analyzer.analyzeDependencies(any(), any(), true, any(), any()) }
     }
 
     @Test
@@ -755,7 +755,7 @@ class SourcesViewServiceTest {
         val releaseRedownload = CountDownLatch(1)
         val analysisInvocation = AtomicInteger()
         val analyzeResult = testAnalyzeResult("capacity-in-flight", setOf("k1", "k2", "k3", "k4"))
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } answers {
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } answers {
             if (analysisInvocation.incrementAndGet() == 1) {
                 redownloadEntered.countDown()
                 check(releaseRedownload.await(10, TimeUnit.SECONDS))
@@ -819,7 +819,7 @@ class SourcesViewServiceTest {
         service.sync(tempDir, setOf("success"))
         assertTrue(service.syncMutexKeysSnapshot().isEmpty())
 
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } throws IOException("analysis failed")
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } throws IOException("analysis failed")
         repeat(4) { index ->
             assertFailsWith<IOException> {
                 service.sync(tempDir, setOf("failure-$index"))
@@ -936,7 +936,7 @@ class SourcesViewServiceTest {
         val releaseLate = CountDownLatch(1)
         val invocation = AtomicInteger()
         val analyzeResult = testAnalyzeResult("eviction-race", setOf("k1", "k2"))
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } answers {
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } answers {
             when (invocation.incrementAndGet()) {
                 1 -> {
                     firstEntered.countDown()
@@ -1022,7 +1022,7 @@ class SourcesViewServiceTest {
 
         assertTrue(staleness.viewExists)
         // Verify only the initial sync called analyzeDependencies, not check()
-        verify(exactly = 1) { analyzer.analyzeDependencies(any()) }
+        verify(exactly = 1) { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { downloader.downloadSources(any()) }
     }
 
@@ -1472,7 +1472,7 @@ class SourcesViewServiceTest {
         val flatPkg = makePkg(makePkgId("flat-key"))
         val managedFiles = mockk<Analyzer.ManagedFileInfo>()
         every { managedFiles.managedFiles } returns emptyMap()
-        every { analyzer.analyzeDependencies(flatProject, force = any()) } returns
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns
             AnalyzeResult(makeAnalyzerResult(flatPkg to setOf("compile")), managedFiles)
         every { analyzer.computeDepHash(flatProject, any()) } returns "flat-hash"
         val flat = env.casDir.resolve("flat-entry").also { it.createDirectories() }
@@ -1549,7 +1549,7 @@ class SourcesViewServiceTest {
             noSourcePkg to setOf("compile"),
             failedPkg to setOf("compile"),
         )
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns AnalyzeResult(result, mockMf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-typed-reasons"
 
         val casDir = env.casDir.resolve("typed-ok-hash").also { it.createDirectories() }
@@ -1609,7 +1609,7 @@ class SourcesViewServiceTest {
         val pkg = makePkg(makePkgId("metadata-only-lib"))
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
-        every { analyzer.analyzeDependencies(tempDir, force = any()) } returns
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns
             AnalyzeResult(makeAnalyzerResult(pkg to setOf("compile")), mockMf)
         every { analyzer.computeDepHash(tempDir, any()) } returns "hash-metadata-only"
 

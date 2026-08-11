@@ -1,5 +1,6 @@
 package dev.rnett.sources.mcp
 
+import dev.rnett.sources.mcp.config.validateDeserializedPath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -60,7 +61,7 @@ class SourcesViewService(
     private val mavenSupplementService: MavenBuildPluginService = MavenBuildPluginService(),
 ) {
     private val logger = LoggerFactory.getLogger(SourcesViewService::class.java)
-    private val json = Json { prettyPrint = true }
+    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
     companion object {
         private const val MAX_CACHE_SIZE = 100
@@ -95,15 +96,15 @@ class SourcesViewService(
             if (mode != SyncMode.REDOWNLOAD_SOURCES) {
                 viewCacheManager.getValidCachedView(cacheKey)?.let { return@withPerViewMutex it }
             }
+            val sessionId = UUID.randomUUID().toString()
             val analyzeResult = dependencyAnalyzer.analyzeDependencies(
                 projectRoot,
                 options = options,
-                force = mode == SyncMode.REFRESH_ANALYSIS || mode == SyncMode.FULL_REFRESH
+                force = mode == SyncMode.REFRESH_ANALYSIS || mode == SyncMode.FULL_REFRESH,
+                scopes = scopes,
+                sessionId = sessionId
             )
             val filteredPrimary = scopeFilterService.filterPackagesByScopes(analyzeResult.result, scopes)
-            // Supplementary discovery reuses single managedFiles scan (Invariant #29) — no findManagedFiles() call.
-            // Trigger is ORT detection only: if findManagedFiles yields zero Gradle-managed files the
-            // discovery short-circuits to empty with no subprocess, no warning, and no synthesized scope.
             val gradleDetected = analyzeResult.managedFiles.managedFiles.keys.any { it.descriptor.id == "Gradle" }
             var supplementaryWarning: String? = null
             val supplementaryPackages: List<Package> = if (gradleDetected) {
@@ -113,7 +114,6 @@ class SourcesViewService(
                     throw e
                 } catch (e: Exception) {
                     logger.warn("Supplementary Gradle discovery failed", e)
-                    // Path-free: do not propagate filesystem paths (Invariant #24)
                     BuildEnvironmentResult.Failure(
                         BuildEnvironmentFailureReason.PARSE,
                         "Gradle build dependencies unavailable",
@@ -121,7 +121,6 @@ class SourcesViewService(
                 }) {
                     is BuildEnvironmentResult.Success -> result.packages
                     is BuildEnvironmentResult.Failure -> {
-                        // Non-fatal: degrade to empty plus a sanitized, path-free warning.
                         supplementaryWarning =
                             "Warning: Gradle build dependencies unavailable (${result.reason}): ${result.sanitizedMessage}"
                         emptyList()
@@ -136,7 +135,6 @@ class SourcesViewService(
                     emptyList()
                 }
                 val combined = (gradlePkgs + mavenPkgs).distinctBy { it.id }
-                // Synthetic scopes use exact matching (Invariant #32). When user filters, only yield if synthetic scope exactly requested.
                 if (scopes.isEmpty()) combined
                 else {
                     val gradleIds = gradlePkgs.map { it.id }.toSet()
@@ -151,10 +149,24 @@ class SourcesViewService(
             val potentiallyKmp = KmpPlatformSuffixes.hasAnyPlatformSuffix(
                 filteredPackages.map { it.id.name },
             )
-            val sessionId = UUID.randomUUID().toString()
             val baseDir = env.viewsDir.resolve(sessionId)
             val sourcesDir = baseDir.resolve("sources")
             val depHash = dependencyAnalyzer.computeDepHash(projectRoot, analyzeResult.managedFiles)
+            // Config provenance
+            val effective = analyzeResult.effective
+            val configProvenance = ConfigProvenance(
+                globalFile = effective.globalFile?.absolutePath,
+                globalMtimeMs = effective.globalMtimeMs,
+                repoFile = effective.repoFile?.absolutePath,
+                repoMtimeMs = effective.repoMtimeMs,
+                envSnapshotHash = effective.envSnapshotHash,
+                warnings = effective.warnings
+            )
+            val configWarningsForView = effective.warnings
+            val combinedWarning = listOfNotNull(
+                supplementaryWarning,
+                effective.warnings.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.code}: ${it.message}" }
+            ).takeIf { it.isNotEmpty() }?.joinToString(" | ")
             try {
                 baseDir.createDirectories()
                 sourcesDir.createDirectories()
@@ -184,7 +196,8 @@ class SourcesViewService(
                         depHash = depHash,
                         dependencies = dependencies,
                         failedDependencies = failedDependencies,
-                        hasSupplementary = supplementaryIds.isNotEmpty() && dependencies.any { it.isSupplementary }
+                        hasSupplementary = supplementaryIds.isNotEmpty() && dependencies.any { it.isSupplementary },
+                        configProvenance = configProvenance
                     ).also { completedManifest ->
                         baseDir.resolve("manifest.json").writeText(
                             json.encodeToString(ViewManifest.serializer(), completedManifest)
@@ -198,7 +211,8 @@ class SourcesViewService(
                     baseDir = baseDir,
                     sourcesDir = sourcesDir,
                     manifest = manifest,
-                    warning = supplementaryWarning,
+                    warning = combinedWarning,
+                    configWarnings = configWarningsForView
                 )
                 viewCacheManager.putView(cacheKey, sessionView)
                 sessionView

@@ -1,12 +1,16 @@
 package dev.rnett.sources.mcp
 
+import dev.rnett.sources.mcp.config.ConfigWarningCode
+import dev.rnett.sources.mcp.config.ConfigWarning
+import dev.rnett.sources.mcp.config.EffectiveOrtConfig
+import dev.rnett.sources.mcp.config.OrtConfigLoader
+import dev.rnett.sources.mcp.config.validateDeserializedPath
 import org.ossreviewtoolkit.analyzer.Analyzer
 import org.ossreviewtoolkit.analyzer.PackageManagerFactory
 import org.ossreviewtoolkit.model.AnalyzerResult
-import org.ossreviewtoolkit.model.config.AnalyzerConfiguration
-import org.ossreviewtoolkit.model.config.RepositoryConfiguration
 import org.ossreviewtoolkit.model.utils.convertToDependencyGraph
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -15,9 +19,18 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Result of analyzing dependencies, carrying both the analysis output
- * and the managed files metadata used for caching.
+ * and the managed files metadata used for caching, plus effective ORT config.
  */
-data class AnalyzeResult(val result: AnalyzerResult, val managedFiles: Analyzer.ManagedFileInfo)
+data class AnalyzeResult(val result: AnalyzerResult, val managedFiles: Analyzer.ManagedFileInfo, val effective: EffectiveOrtConfig = EffectiveOrtConfig(
+    mergedAnalyzerConfiguration = org.ossreviewtoolkit.model.config.AnalyzerConfiguration(),
+    repositoryConfiguration = org.ossreviewtoolkit.model.config.RepositoryConfiguration(),
+    globalFile = null,
+    globalMtimeMs = null,
+    repoFile = null,
+    repoMtimeMs = null,
+    envSnapshotHash = "",
+    warnings = emptyList()
+))
 
 /**
  * Reports a project-root precondition failure using an exact, path-free message.
@@ -36,48 +49,31 @@ class ProjectAnalysisFailedException : IllegalStateException("Dependency analysi
 
 /**
  * Coordination callbacks for deterministic managed-files cache tests.
- *
- * Implementations may observe protocol entry and pause a cache-miss winner, but cannot replace
- * resolution, mutate cache state, or bypass the synchronized cache protocol.
  */
 interface ManagedFilesCacheTestGate {
     fun beforeProtocolLock(projectRoot: Path)
-
     fun afterMissBeforeResolution(projectRoot: Path)
 }
 
-/**
- * Resolves dependencies and caches managed-file discovery results in a process-local bounded LRU.
- *
- * The discovery cache is limited to [managedFilesCacheMaxEntries] entries (values above 100 are
- * silently clamped to 100 by [BoundedLruCache], and non-positive values are rejected). Entries use
- * insertion-based [managedFilesTtl]; hits do not extend their lifetime. [BoundedLruCache] makes
- * individual operations thread-safe, while an outer monitor makes get, TTL validation,
- * invalidation, and miss computation one atomic protocol. This satisfies Invariant #30 without
- * caching file contents: the discovered file set is cached, but hashes always read current bytes.
- *
- * [managedFilesCacheTestGate] is a null-default coordination seam for tests only. It observes entry
- * before the protocol lock and a confirmed miss while that lock is held; it cannot alter policy or
- * provide a resolution.
- */
 class DependencyAnalyzer(
     private val cacheService: DependencyCacheService = DependencyCacheService(),
     managedFilesCacheMaxEntries: Int = 100,
     private val managedFilesTtl: Duration = 60.seconds,
     private val nanoTimeSource: () -> Long = System::nanoTime,
     private val managedFilesCacheTestGate: ManagedFilesCacheTestGate? = null,
+    private val ortConfigLoader: OrtConfigLoader = OrtConfigLoader()
 ) {
     private val logger = LoggerFactory.getLogger(DependencyAnalyzer::class.java)
     private val managedFilesCache =
         BoundedLruCache<Path, Pair<Long, Analyzer.ManagedFileInfo>>(managedFilesCacheMaxEntries)
     private var managedFilesResolutionCount = 0L
-    /**
-     * Takes a project root (any ecosystem) and returns an ORT dependency analysis result.
-     */
+
     fun analyzeDependencies(
         projectRoot: Path,
         options: DependencyRequestOptions = DependencyRequestOptions(),
-        force: Boolean = false
+        force: Boolean = false,
+        scopes: Set<String> = emptySet(),
+        sessionId: String? = null
     ): AnalyzeResult {
         if (!projectRoot.exists()) {
             logger.warn("Dependency analysis rejected non-existent project root: {}", projectRoot)
@@ -88,45 +84,45 @@ class DependencyAnalyzer(
             throw ProjectAnalysisException.RootNotDirectory()
         }
 
-        var analyzerConfig = AnalyzerConfiguration()
-        options.packageManagerOptions.forEach { (name, opts) ->
-            opts.forEach { (key, value) ->
-                analyzerConfig = analyzerConfig.withPackageManagerOption(name, key, value)
-            }
+        val explicitGlobal = options.ortConfigFile?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (!validateDeserializedPath(raw)) {
+                logger.warn("ortConfigFile failed validation: {}", raw.take(100))
+                null
+            } else File(raw)
         }
-        // Secure-by-default: ORT's PipConfig default is `true`, so override it at our boundary so that
-        // setup.py execution is only permitted when the caller explicitly opts in (Invariant #24).
-        analyzerConfig = analyzerConfig.withPackageManagerOption(
-            "PIP",
-            "analyzeSetupPyInsecurely",
-            options.analyzeSetupPyInsecurely.toString()
+        val explicitRepo = options.ortRepoConfigFile?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (!validateDeserializedPath(raw)) {
+                logger.warn("ortRepoConfigFile failed validation: {}", raw.take(100))
+                null
+            } else File(raw)
+        }
+
+        val effective = ortConfigLoader.loadEffective(
+            projectRoot = projectRoot,
+            explicitGlobal = explicitGlobal,
+            explicitRepo = explicitRepo,
+            scopes = scopes,
+            sessionId = sessionId,
+            fresh = force
         )
 
-        // Derive a single shared RepositoryConfiguration from the caller's excludes/includes and use the SAME
-        // instance for both managed-file discovery and analysis, so the same scope decision applies to both
-        // (Invariant #29 / single-scan). The instance flows into analyze via ManagedFileInfo.repositoryConfiguration.
-        val repositoryConfiguration = RepositoryConfiguration(
-            excludes = options.excludes,
-            includes = options.includes,
-        )
-
-        val managedFiles = findProjectManagedFiles(projectRoot, repositoryConfiguration)
+        val managedFiles = findProjectManagedFiles(projectRoot, effective)
 
         if (managedFiles.managedFiles.isEmpty()) {
             logger.warn("Dependency analysis found no supported projects under project root: {}", projectRoot)
             throw ProjectAnalysisException.NoSupportedProjects()
         }
 
-        rejectInsecureSetupPyIfNeeded(managedFiles, options)
+        rejectInsecureSetupPyIfNeeded(managedFiles, effective)
 
         if (!force) {
             val cachedResult = cacheService.getCachedResult(managedFiles)
             if (cachedResult != null) {
-                return AnalyzeResult(cachedResult, managedFiles)
+                return AnalyzeResult(cachedResult, managedFiles, effective)
             }
         }
 
-        val analyzer = Analyzer(analyzerConfig)
+        val analyzer = Analyzer(effective.mergedAnalyzerConfiguration)
         val ortResult = analyzer.analyze(managedFiles).analyzer!!.result.convertToDependencyGraph()
 
         val issues = ortResult?.issues.orEmpty()
@@ -138,19 +134,15 @@ class DependencyAnalyzer(
             throw ProjectAnalysisFailedException()
         }
 
-        return AnalyzeResult(cacheService.saveResult(managedFiles, ortResult), managedFiles)
+        return AnalyzeResult(cacheService.saveResult(managedFiles, ortResult), managedFiles, effective)
     }
 
-    /**
-     * Reject projects that require `setup.py` resolution when [options] has not explicitly opted into insecure
-     * analysis. The rejection is path-free (Invariant #24); the full path is logged server-side only.
-     */
     private fun rejectInsecureSetupPyIfNeeded(
         managedFiles: Analyzer.ManagedFileInfo,
-        options: DependencyRequestOptions,
+        effective: EffectiveOrtConfig
     ) {
-        if (options.analyzeSetupPyInsecurely) return
-
+        val insecure = effective.warnings.any { it.code == ConfigWarningCode.PIP_INSECURE_ENABLED }
+        if (insecure) return
         val requiresSetupPy = managedFiles.managedFiles.any { (_, files) ->
             files.any { it.name == "setup.py" }
         }
@@ -163,13 +155,6 @@ class DependencyAnalyzer(
         }
     }
 
-    /**
-     * Computes a content-based hash of the managed source files for change detection.
-     *
-     * @param projectRoot absolute path to the project root directory.
-     * @param managedFiles optional pre-resolved managed files; when omitted, discovers
-     *   them from [projectRoot] using an internal TTL-cache to amortize repeated calls.
-     */
     fun computeDepHash(projectRoot: Path, managedFiles: Analyzer.ManagedFileInfo? = null): String {
         val mf = managedFiles ?: resolveManagedFilesCached(projectRoot)
         return DependencyCacheService.calculateCacheKey(mf)
@@ -190,11 +175,10 @@ class DependencyAnalyzer(
         if (cached != null) {
             managedFilesCache.invalidate(projectRoot)
         }
-
         return managedFilesCache.computeIfAbsent(projectRoot) {
             managedFilesCacheTestGate?.afterMissBeforeResolution(projectRoot)
             managedFilesResolutionCount++
-            now to findProjectManagedFiles(projectRoot, RepositoryConfiguration())
+            now to findProjectManagedFiles(projectRoot, null)
         }.second
     }
 
@@ -205,19 +189,26 @@ class DependencyAnalyzer(
 
     private fun findProjectManagedFiles(
         projectRoot: Path,
-        repositoryConfiguration: RepositoryConfiguration,
-    ) = Analyzer(AnalyzerConfiguration()).findManagedFiles(
-        absoluteProjectPath = projectRoot.toFile(), // ORT API requires java.io.File
+        effective: EffectiveOrtConfig?
+    ): Analyzer.ManagedFileInfo {
+        val analyzerConfig = effective?.mergedAnalyzerConfiguration ?: org.ossreviewtoolkit.model.config.AnalyzerConfiguration()
+        val repoConfig = effective?.repositoryConfiguration ?: org.ossreviewtoolkit.model.config.RepositoryConfiguration()
+        return Analyzer(analyzerConfig).findManagedFiles(
+            absoluteProjectPath = projectRoot.toFile(),
+            packageManagers = supportedPackageManagers(),
+            repositoryConfiguration = repoConfig
+        )
+    }
+
+    private fun findProjectManagedFiles(
+        projectRoot: Path,
+        repositoryConfiguration: org.ossreviewtoolkit.model.config.RepositoryConfiguration
+    ): Analyzer.ManagedFileInfo = Analyzer(org.ossreviewtoolkit.model.config.AnalyzerConfiguration()).findManagedFiles(
+        absoluteProjectPath = projectRoot.toFile(),
         packageManagers = supportedPackageManagers(),
         repositoryConfiguration = repositoryConfiguration
     )
 }
 
-/**
- * The package-manager factories used for managed-file discovery: every factory in
- * [PackageManagerFactory.ALL] except the `Unmanaged` one. Keeping `Unmanaged` out ensures a
- * directory without real manifests is never reported as a project (see the "no supported
- * projects" precondition in [DependencyAnalyzer.analyzeDependencies]).
- */
 internal fun supportedPackageManagers(): List<PackageManagerFactory> =
     PackageManagerFactory.ALL.values.filter { it.descriptor.id != "Unmanaged" }

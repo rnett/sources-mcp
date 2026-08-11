@@ -1,4 +1,4 @@
-package dev.rnett.sources.mcp
+﻿package dev.rnett.sources.mcp
 
 import io.mockk.coEvery
 import io.mockk.every
@@ -41,7 +41,7 @@ class CasGarbageCollectionIntegrationTest {
         val downloader = mockk<DependencySourcesDownloader>()
         val managedFiles = mockk<Analyzer.ManagedFileInfo>()
         every { managedFiles.managedFiles } returns emptyMap()
-        every { analyzer.analyzeDependencies(project, force = any()) } returns
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns
             AnalyzeResult(analyzerResult(pkg), managedFiles)
         every { analyzer.computeDepHash(project, any()) } returns "integration-hash"
 

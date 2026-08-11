@@ -1,5 +1,6 @@
 package dev.rnett.sources.mcp
 
+import dev.rnett.sources.mcp.config.ConfigWarning
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
 import java.time.Duration
@@ -29,6 +30,16 @@ data class FailedDependency(
 )
 
 @Serializable
+data class ConfigProvenance(
+    val globalFile: String? = null,
+    val globalMtimeMs: Long? = null,
+    val repoFile: String? = null,
+    val repoMtimeMs: Long? = null,
+    val envSnapshotHash: String = "",
+    val warnings: List<ConfigWarning> = emptyList()
+)
+
+@Serializable
 data class ViewManifest(
     val sessionId: String,
     val timestamp: String,
@@ -37,7 +48,8 @@ data class ViewManifest(
     val depHash: String,
     val dependencies: List<ViewDependency>,
     val failedDependencies: List<FailedDependency> = emptyList(),
-    val hasSupplementary: Boolean = false
+    val hasSupplementary: Boolean = false,
+    val configProvenance: ConfigProvenance? = null
 )
 
 @Serializable
@@ -64,13 +76,13 @@ data class SessionView(
     val manifest: ViewManifest,
     /** Optional sanitized, path-free supplementary-discovery warning surfaced to the client. */
     val warning: String? = null,
+    val configWarnings: List<ConfigWarning> = emptyList()
 )
 
 data class ViewCacheKey(
     val normalizedProjectRoot: Path,
     val scopes: Set<String>,
 ) {
-
     companion object {
         fun create(projectRoot: Path, scopes: Set<String>): ViewCacheKey {
             val normalized = runCatching { projectRoot.toAbsolutePath().normalize().toRealPath() }

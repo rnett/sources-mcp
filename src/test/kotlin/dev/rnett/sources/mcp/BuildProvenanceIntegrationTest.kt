@@ -1,4 +1,4 @@
-package dev.rnett.sources.mcp
+﻿package dev.rnett.sources.mcp
 
 import io.mockk.coEvery
 import io.mockk.every
@@ -76,7 +76,7 @@ class BuildProvenanceIntegrationTest {
         val result = makeResult(primary)
         val mf = gradleManagedInfo()
         val analyzer = mockk<DependencyAnalyzer>()
-        every { analyzer.analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mf)
         every { analyzer.computeDepHash(any<Path>(), any()) } returns "hash1"
         val downloader = mockk<DependencySourcesDownloader>(relaxed = true) { coEvery { downloadSources(any(), any()) } returns tempDir.resolve("cas").also { it.createDirectories(); it.resolve("f").writeText("") } }
         val env = SourcesMcpEnvironment(tempDir.resolve("home1"))
@@ -103,7 +103,7 @@ class BuildProvenanceIntegrationTest {
         val result = makeResult(primary)
         val mf = gradleManagedInfo()
         val analyzer = mockk<DependencyAnalyzer>()
-        every { analyzer.analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mf)
         every { analyzer.computeDepHash(any<Path>(), any()) } returns "hash2"
         val downloader = mockk<DependencySourcesDownloader>(relaxed = true) { coEvery { downloadSources(any(), any()) } returns tempDir.resolve("cas2").also { it.createDirectories(); it.resolve("f").writeText("") } }
         val env = SourcesMcpEnvironment(tempDir.resolve("home2"))
@@ -137,7 +137,7 @@ class BuildProvenanceIntegrationTest {
         val result = makeResult(primary)
         val mf = nonGradleManagedInfo()
         val analyzer = mockk<DependencyAnalyzer>()
-        every { analyzer.analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mf)
         every { analyzer.computeDepHash(any<Path>(), any()) } returns "hash3"
         val downloader = mockk<DependencySourcesDownloader>(relaxed = true) { coEvery { downloadSources(any(), any()) } returns tempDir.resolve("cas3").also { it.createDirectories(); it.resolve("f").writeText("") } }
         val env = SourcesMcpEnvironment(tempDir.resolve("home3"))
@@ -169,7 +169,7 @@ class BuildProvenanceIntegrationTest {
         val result = makeResult(primary)
         val mf = gradleManagedInfo()
         val analyzer = mockk<DependencyAnalyzer>()
-        every { analyzer.analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mf)
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mf)
         every { analyzer.computeDepHash(any<Path>(), any()) } returns "hash-syn"
         val downloader = mockk<DependencySourcesDownloader>(relaxed = true) {
             coEvery { downloadSources(any(), any()) } returns tempDir.resolve("cas-syn").also {

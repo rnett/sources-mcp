@@ -1,4 +1,4 @@
-package dev.rnett.sources.mcp
+﻿package dev.rnett.sources.mcp
 
 import io.mockk.coEvery
 import io.mockk.every
@@ -76,7 +76,7 @@ class SourcesViewServiceConcurrencyTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val mockAnalyzer = mockk<DependencyAnalyzer> {
-            every { analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mockMf)
+            every { analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
             every { computeDepHash(any<Path>(), any()) } returns "hash-concurrent"
         }
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {
@@ -107,7 +107,7 @@ class SourcesViewServiceConcurrencyTest {
         results.forEach { assertTrue(it === first, "All results should be the same object") }
 
         // Analysis must have been called exactly once for this key
-        verify(exactly = 1) { mockAnalyzer.analyzeDependencies(any(), any(), any()) }
+        verify(exactly = 1) { mockAnalyzer.analyzeDependencies(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -119,7 +119,7 @@ class SourcesViewServiceConcurrencyTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val mockAnalyzer = mockk<DependencyAnalyzer> {
-            every { analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mockMf)
+            every { analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
             every { computeDepHash(any<Path>(), any()) } returns "hash-diff-key"
         }
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {
@@ -147,7 +147,7 @@ class SourcesViewServiceConcurrencyTest {
         assertNotEquals(result1.sessionId, result2.sessionId)
 
         // Two different keys → two analyses
-        verify(exactly = 2) { mockAnalyzer.analyzeDependencies(any(), any(), any()) }
+        verify(exactly = 2) { mockAnalyzer.analyzeDependencies(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -162,7 +162,7 @@ class SourcesViewServiceConcurrencyTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val mockAnalyzer = mockk<DependencyAnalyzer> {
-            every { analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mockMf)
+            every { analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
             every { computeDepHash(any<Path>(), any()) } returns "hash-parallel"
         }
 
@@ -235,7 +235,7 @@ class SourcesViewServiceConcurrencyTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val mockAnalyzer = mockk<DependencyAnalyzer> {
-            every { analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mockMf)
+            every { analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
             every { computeDepHash(any<Path>(), any()) } returns "hash-shared-mutex"
         }
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {
@@ -256,7 +256,7 @@ class SourcesViewServiceConcurrencyTest {
         val results = jobs.awaitAll()
 
         // The per-key mutex serializes same-key syncs: one analysis, one shared view object.
-        verify(exactly = 1) { mockAnalyzer.analyzeDependencies(any(), any(), any()) }
+        verify(exactly = 1) { mockAnalyzer.analyzeDependencies(any(), any(), any(), any(), any()) }
         results.forEach { assertTrue(it === results.first()) }
 
         // Invariant #22: after all in-flight callers depart, the sync-mutex registry is fully cleaned up.
@@ -272,7 +272,7 @@ class SourcesViewServiceConcurrencyTest {
         val mockMf = mockk<Analyzer.ManagedFileInfo>()
         every { mockMf.managedFiles } returns emptyMap()
         val mockAnalyzer = mockk<DependencyAnalyzer> {
-            every { analyzeDependencies(any(), any(), any()) } returns AnalyzeResult(result, mockMf)
+            every { analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(result, mockMf)
             every { computeDepHash(any<Path>(), any()) } returns "hash-cancel"
         }
         val mockDownloader = mockk<DependencySourcesDownloader>(relaxed = true) {

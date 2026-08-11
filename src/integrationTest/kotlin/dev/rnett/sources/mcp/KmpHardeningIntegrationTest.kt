@@ -1,4 +1,4 @@
-package dev.rnett.sources.mcp
+﻿package dev.rnett.sources.mcp
 
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
@@ -220,7 +220,7 @@ class KmpHardeningIntegrationTest {
         val downloader = mockk<DependencySourcesDownloader>()
         val managedFiles = mockk<Analyzer.ManagedFileInfo>()
         every { managedFiles.managedFiles } returns emptyMap()
-        every { analyzer.analyzeDependencies(projectRoot, force = any()) } returns AnalyzeResult(
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(
             result = makeAnalyzerResult(*artifacts.keys.toTypedArray()),
             managedFiles = managedFiles,
         )

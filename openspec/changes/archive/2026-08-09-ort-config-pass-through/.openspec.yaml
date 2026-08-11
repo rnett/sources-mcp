@@ -1,0 +1,28 @@
+# Change metadata for ort-config-pass-through.
+#
+# Pass-through-native ORT configuration for sources-mcp. Replaces the manual
+# hybrid mapping (empty AnalyzerConfiguration() + withPackageManagerOption loop,
+# synthesized RepositoryConfiguration(excludes/includes), external Hoplite
+# re-implementation, inner JSON schemas on tool inputSchema, PIP alias branching,
+# allowDynamicVersions/enabled/disabled/skipExcluded plumbing) with native ORT 92
+# file loading: ranked discovery of config.yml/config.yaml under the ORT data dir
+# and .ort.yml/.ort.yaml/.ort/config.* under the project root, one
+# OrtConfiguration.load() call + one Jackson yamlMapper.readValue() call + one
+# AnalyzerConfiguration.merge() call, and a single-scan wiring so
+# findManagedFiles() runs exactly once per sync after both loads.
+#
+# Filesystem is the source of truth: sync tools ship with NO ORT field-mirror
+# params (only projectRoot/scopes/fresh/redownload plus optional sparse
+# ortConfigFile/ortRepoConfigFile path overrides); agents customize by writing
+# .ort.yml / config.yml on disk and use the new show_active_config tool for
+# explainability. All-at-once single-phase implementation (no Phase 0..N).
+schema: spec-driven
+id: ort-config-pass-through
+name: ort-config-pass-through
+description: Pass-through native ORT configuration - ranked file discovery, OrtConfiguration.load + yamlMapper loading, single AnalyzerConfiguration.merge, single-scan wiring, show_active_config observability, and filesystem-as-source-of-truth tool surface.
+title: ORT configuration pass-through - native file loading, no manual field mapping
+priority: high
+tags: [infrastructure, dependency-analysis, ort, configuration]
+capabilities: [ort-configuration, dependency-analysis, mcp-server-bootstrap]
+skip_specs: false
+depends_on: []

@@ -1,4 +1,4 @@
-package dev.rnett.sources.mcp
+﻿package dev.rnett.sources.mcp
 
 import io.mockk.coEvery
 import io.mockk.every
@@ -78,7 +78,7 @@ class KmpConcurrencyHardeningTest {
         every { managedFiles.managedFiles } returns emptyMap()
 
         val projectDir = tempDir.resolve("project-${calculatorFailure != null}").also { it.createDirectories() }
-        every { analyzer.analyzeDependencies(projectDir, force = any()) } returns AnalyzeResult(
+        every { analyzer.analyzeDependencies(any(), any(), any(), any(), any()) } returns AnalyzeResult(
             result = makeAnalyzerResult(common, platform),
             managedFiles = managedFiles,
         )

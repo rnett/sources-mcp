@@ -1,5 +1,6 @@
 package dev.rnett.sources.mcp
 
+import dev.rnett.sources.mcp.config.validateDeserializedPath
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
@@ -49,11 +50,26 @@ class SyncCheckTools(
             else -> SyncMode.CACHED
         }
 
+        val ortConfigFile = args["ortConfigFile"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (!validateDeserializedPath(raw)) {
+                return errorResult(ToolError(ErrorCodes.INTERNAL_ERROR, "ortConfigFile is not a valid absolute local path."))
+            }
+            raw
+        }
+        val ortRepoConfigFile = args["ortRepoConfigFile"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (!validateDeserializedPath(raw)) {
+                return errorResult(ToolError(ErrorCodes.INTERNAL_ERROR, "ortRepoConfigFile is not a valid absolute local path."))
+            }
+            raw
+        }
+        val options = DependencyRequestOptions(ortConfigFile = ortConfigFile, ortRepoConfigFile = ortRepoConfigFile)
+
         return try {
             val sessionView = viewService.sync(
                 projectRoot = projectRoot,
                 scopes = scopes,
                 mode = mode,
+                options = options
             )
             val manifest = sessionView.manifest
             val output = buildString {
@@ -91,6 +107,8 @@ class SyncCheckTools(
                 "Runs ORT dependency analysis on the project at 'projectRoot', downloads all dependency " +
                 "source jars/tarballs to a content-addressed cache, and creates a view directory " +
                 "containing symlinks (junctions on Windows) to every dependency's source tree. " +
+                "ORT configuration is auto-discovered: global config from ORT data dir (\$ORT_CONFIG_DIR/config.yml or config.yaml, else ~/.ort/config.yml) and repo config from .ort.yml/.ort.yaml/.ort/config.yml/.ort/config.yaml under projectRoot. Use show_active_config to verify. " +
+                "Optional sparse overrides ortConfigFile/ortRepoConfigFile (absolute validated paths) take precedence over discovery. " +
                 "Known Kotlin Multiplatform common/target pairs are deduplicated by file content in the view; " +
                 "different target files that collide with common filenames receive a platform suffix before " +
                 "the final extension. Pair failures link both artifacts unchanged, while cancellation propagates. " +
@@ -125,6 +143,14 @@ class SyncCheckTools(
                         put("type", "boolean")
                         put("description", "Force re-download all sources to new CAS entries. Default: false")
                         put("default", false)
+                    }
+                    putJsonObject("ortConfigFile") {
+                        put("type", "string")
+                        put("description", "Optional absolute path to an ORT global config.yml (validated: UNC/length/../absolute/regular-file/1MiB). Default: auto-discover.")
+                    }
+                    putJsonObject("ortRepoConfigFile") {
+                        put("type", "string")
+                        put("description", "Optional absolute path to an ORT repository .ort.yml (same validation). Default: auto-discover.")
                     }
                 },
                 required = listOf("projectRoot")

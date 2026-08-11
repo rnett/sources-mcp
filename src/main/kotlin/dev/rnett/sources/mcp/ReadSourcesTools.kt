@@ -1,5 +1,6 @@
 package dev.rnett.sources.mcp
 
+import dev.rnett.sources.mcp.config.validateDeserializedPath
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
@@ -24,8 +25,9 @@ internal const val READ_SOURCES_TOOL_DESCRIPTION =
         "discoverability, but callers must not assume it is side-effect free. projectRoot must be a nonblank " +
         "absolute local path of at most 4096 characters; UNC paths are unsupported. Omitted or empty scopes " +
         "include all dependencies; otherwise a dependency scope is included iff depScope == userScope || " +
-        "depScope.endsWith(\":${'$'}userScope\"). forceRefresh=false maps to CACHED and forceRefresh=true maps to " +
-        "FULL_REFRESH. Returns viewPath, sourcesRoot, sessionId, createdAt, depHash, dependencyCount, scopes, " +
+        "depScope.endsWith(\":\${'$'}userScope\"). forceRefresh=false maps to CACHED and forceRefresh=true maps to " +
+        "FULL_REFRESH. ORT config auto-discovery: global from \$ORT_CONFIG_DIR/config.yml (else ~/.ort) and repo from .ort.yml under projectRoot; use show_active_config to verify. " +
+        "Optional ortConfigFile/ortRepoConfigFile overrides take precedence. Returns viewPath, sourcesRoot, sessionId, createdAt, depHash, dependencyCount, scopes, " +
         "up to 200 ordinal-sorted dependency coordinates, and a failedDependencies block with reason phrases " +
         "when individual dependencies cannot be materialized; metadata-only packages are silent successes. " +
         "Errors use a two-line Error/Hint response with a machine-readable errorCode. Search/index is unavailable; " +
@@ -68,6 +70,14 @@ class ReadSourcesTools(
                         put("description", "Force re-analysis, re-download, and a new view generation. Default: false")
                         put("default", false)
                     }
+                    putJsonObject("ortConfigFile") {
+                        put("type", "string")
+                        put("description", "Optional absolute path to an ORT global config.yml (validated: UNC/length/../absolute/regular-file/1MiB). Default: auto-discover.")
+                    }
+                    putJsonObject("ortRepoConfigFile") {
+                        put("type", "string")
+                        put("description", "Optional absolute path to an ORT repository .ort.yml (same validation). Default: auto-discover.")
+                    }
                 },
                 required = listOf("projectRoot"),
             ),
@@ -99,12 +109,26 @@ class ReadSourcesTools(
         } else {
             SyncMode.CACHED
         }
+        val ortConfigFile = args["ortConfigFile"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (!validateDeserializedPath(raw)) {
+                return errorResult(ToolError(ErrorCodes.INTERNAL_ERROR, "ortConfigFile is not a valid absolute local path."))
+            }
+            raw
+        }
+        val ortRepoConfigFile = args["ortRepoConfigFile"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (!validateDeserializedPath(raw)) {
+                return errorResult(ToolError(ErrorCodes.INTERNAL_ERROR, "ortRepoConfigFile is not a valid absolute local path."))
+            }
+            raw
+        }
+        val options = DependencyRequestOptions(ortConfigFile = ortConfigFile, ortRepoConfigFile = ortRepoConfigFile)
 
         return try {
             val sessionView = viewService.sync(
                 projectRoot = projectRoot,
                 scopes = scopes,
                 mode = mode,
+                options = options
             )
             successResult(
                 render(sessionView),

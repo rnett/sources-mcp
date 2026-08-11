@@ -27,3 +27,9 @@ Before consuming sources, call `check_dependencies` with the same `projectRoot` 
 - When no view matches a non-empty requested scope set, the final `Hint:` line tells the caller to run `sync_dependencies` with those exact scopes.
 
 This pairs with the explicit sync point: check first, then sync only when the view is missing or stale.
+
+## ORT Configuration Files
+
+ORT configuration is loaded from files on disk — there are no ORT field-mirror parameters on the tools. On every sync the effective config is auto-discovered with the probe orders `GLOBAL_PROBE_ORDER = [config.yml, config.yaml]` under the ORT data dir and `REPO_PROBE_ORDER = [.ort.yml, .ort.yaml, .ort/config.yml, .ort/config.yaml]` under the project root. The ORT data dir resolves to `$ORT_CONFIG_DIR` when set, else the default ORT data dir (`~/.ort`). The first existing candidate wins; if multiple candidates exist the ranked-first wins and a collision warning (`GLOBAL_YML_COLLISION` / `REPO_ALT_COLLISION`) is recorded once per sync. There is no parent-directory walk — only the project root is probed.
+
+To customize analysis, edit `.ort.yml` (repo) or `config.yml` (global) on disk and run sync again. `read_dependency_sources`, `sync_dependencies`, and `show_active_config` also accept optional sparse overrides `ortConfigFile` / `ortRepoConfigFile` (validated absolute paths, precedence over discovery). Call `show_active_config` to verify which files are active and why: it returns the resolved global/repo file paths, mtimes, sources, env snapshot hash, deduped warnings, effective analyzer summary, and cache key, with secrets redacted.
