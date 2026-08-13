@@ -1,0 +1,21 @@
+# Change metadata for strengthen-e2e-and-normalization-coverage.
+#
+# Hardens the e2e and normalization test suite: no assertion may pass vacuously
+# (NPM || disjunction, META-INF gate, always-true predicates, secret-redaction test
+# that never injects a secret), full-pipeline coverage is expanded to Go (ungated)
+# and Bundler/Composer/Pub/Sbt/Stack (toolchain-gated), and normalization edge-case
+# coverage is added. Python/PIP stays Analysis-Only behind self-contained-tool-
+# provisioning / ORT #12279. Test-only change: the production
+# PipelineNormalizationService step order stays sealed. Deltas the existing
+# e2e-coverage and test-harness specs; no new capability.
+schema: spec-driven
+id: strengthen-e2e-and-normalization-coverage
+name: strengthen-e2e-and-normalization-coverage
+title: Strengthen e2e and normalization coverage
+description: Harden e2e/normalization tests against vacuous assertions and expand full-pipeline coverage to Go, Bundler, Composer, Pub, SBT, and Stack.
+status: draft
+priority: high
+tags: [testing, e2e, normalization, cas]
+capabilities: [e2e-coverage, test-harness]
+skip_specs: false
+depends_on: []
