@@ -1,0 +1,7 @@
+# ort-config decisions
+
+- **Pass ORT config through, don't mirror it** (2026-08-09). Config is discovered on disk and loaded and merged by ORT's own code (`OrtConfiguration.load` for the global layer, ORT's YAML mapper for the repo layer, one `merge`). Tools carry no field mirrors, only the two sparse path overrides. Gains: every ORT option works, ORT's semantics are inherited rather than re-implemented, and the tool surface stays small. Costs: customizing means a file edit and a re-sync. Replaces: tool parameters mirroring excludes/includes, `analyzeSetupPyInsecurely` and package-manager options, 2026-08-08. Rejected: mirroring fields (it drifts from ORT and grows without end).
+- **No parent-directory walk** (2026-08-09). Repo config is looked for in the project root only. Gains: predictable, with no surprises from an enclosing checkout. Costs: a nested project doesn't inherit its parent's `.ort.yml`.
+- **Load failures degrade, never fail** (2026-08-09). A bad config file produces a warning and defaults. Gains: one typo doesn't block reading sources. Costs: a silently ignored config, which `show_active_config` exists to explain.
+- **Excludes/includes JSON patch deferred** (2026-08-09). It is deferred until file-write friction is proven.
+- **Redaction without a test hook** (2026-08-11). `show_active_config` redacts token, password, secret and key values. The end-to-end redaction test and its test-only secret-injection hook were removed by the user's decision. The redaction itself stays.

@@ -200,14 +200,6 @@ class DependencyAnalyzer(
         )
     }
 
-    private fun findProjectManagedFiles(
-        projectRoot: Path,
-        repositoryConfiguration: org.ossreviewtoolkit.model.config.RepositoryConfiguration
-    ): Analyzer.ManagedFileInfo = Analyzer(org.ossreviewtoolkit.model.config.AnalyzerConfiguration()).findManagedFiles(
-        absoluteProjectPath = projectRoot.toFile(),
-        packageManagers = supportedPackageManagers(),
-        repositoryConfiguration = repositoryConfiguration
-    )
 }
 
 internal fun supportedPackageManagers(): List<PackageManagerFactory> =

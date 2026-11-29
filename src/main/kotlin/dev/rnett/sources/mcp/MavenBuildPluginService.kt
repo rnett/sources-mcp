@@ -164,7 +164,7 @@ class MavenBuildPluginService(
             description = "Maven build plugin (supplementary)",
             homepageUrl = "",
             binaryArtifact = RemoteArtifact.EMPTY,
-            sourceArtifact = RemoteArtifact.EMPTY,
+            sourceArtifact = mavenCentralSourcesArtifact(group, name, version),
             vcs = VcsInfo.EMPTY
         )
     }

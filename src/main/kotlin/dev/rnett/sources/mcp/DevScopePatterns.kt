@@ -3,9 +3,8 @@ package dev.rnett.sources.mcp
 /**
  * Standardized "dev-scope" pattern table.
  *
- * Mirrors the OpenSpec change `self-contained-tool-provisioning` design section
- * "Dev-Scope Pattern Mapping" (and `specs/dependency-analysis/spec.md` "Dev-Scope Pattern
- * Mapping"): ecosystems with a stable named dev scope map to one or more scope-name patterns
+ * A foundation for tool provisioning (`design/dependency-analysis/tool-provisioning/`, not built):
+ * ecosystems with a stable named dev scope map to one or more scope-name patterns
  * (glob-style, `*` = any suffix), used for consistent dev-scope filtering. Pip has NO stable
  * named dev scope — Pip dev handling is via `python-inspector` markers/extras only, so it is
  * deliberately absent from the named-scope table.

@@ -11,6 +11,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -59,6 +60,40 @@ class FileUtilsTest {
         assertTrue(target.resolve("file.txt").exists(), "Target subdirectory file should exist")
         assertFalse(source.exists(), "Source directory should be moved")
         assertEquals("content", target.resolve("file.txt").readText())
+    }
+
+    @Test
+    fun testWriteTextAtomicallyCreatesFileAndLeavesNoTemp() {
+        val target = tempDir.resolve("manifest.json")
+
+        FileUtils.writeTextAtomically(target, "{\"a\":1}")
+
+        assertEquals("{\"a\":1}", target.readText())
+        assertEquals(listOf("manifest.json"), Files.list(tempDir).use { s -> s.map { it.fileName.toString() }.toList() })
+    }
+
+    @Test
+    fun testWriteTextAtomicallyReplacesExistingFile() {
+        val target = tempDir.resolve("manifest.json")
+        target.writeText("old")
+
+        FileUtils.writeTextAtomically(target, "new")
+
+        assertEquals("new", target.readText())
+        assertFalse(tempDir.resolve("manifest.json.tmp").exists(), "Temp file should not remain")
+    }
+
+    @Test
+    fun testWriteTextAtomicallyRemovesTempWhenMoveFails() {
+        // A non-empty directory at the target makes the replacing move fail after the temp file is written.
+        val target = tempDir.resolve("occupied")
+        target.createDirectory()
+        target.resolve("child.txt").writeText("content")
+
+        assertFailsWith<java.io.IOException> { FileUtils.writeTextAtomically(target, "new") }
+
+        assertFalse(tempDir.resolve("occupied.tmp").exists(), "Temp file should be removed on failure")
+        assertTrue(target.resolve("child.txt").exists(), "Existing target should be untouched")
     }
 
     @Test

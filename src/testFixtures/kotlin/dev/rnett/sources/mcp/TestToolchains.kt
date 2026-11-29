@@ -86,6 +86,18 @@ fun sbtAvailable(): Boolean =
  */
 fun stackAvailable(): Boolean = isToolAvailable("stack", listOf("--version"))
 
+/**
+ * Probes for the Bower CLI, which ORT's Bower manager (>= 1.8.8) runs for `install` and `list --json`.
+ * On Windows the launcher is `bower.cmd`, matching how ORT itself invokes it.
+ */
+fun bowerAvailable(): Boolean =
+    isToolAvailable(if (isWindowsOs()) "bower.cmd" else "bower", listOf("--version"))
+
+/**
+ * Probes for the Conan CLI (>= 1.44, < 3), which ORT's Conan manager runs for `graph info` and `inspect`.
+ */
+fun conanAvailable(): Boolean = isToolAvailable("conan", listOf("--version"))
+
 private fun isWindowsOs(): Boolean =
     System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
@@ -112,3 +124,7 @@ fun isToolAvailable(tool: String, args: List<String> = listOf("--version")): Boo
         false
     }
 }
+
+fun gitAvailable(): Boolean = isToolAvailable("git", listOf("--version"))
+
+fun goAvailable(): Boolean = goToolchainAvailable()

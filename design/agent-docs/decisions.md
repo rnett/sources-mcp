@@ -1,0 +1,6 @@
+# agent-docs decisions
+
+- **Behaviour exists only once it's documented** (2026-04-02). A behaviour counts as existing only when the tool descriptions and the skill describe it. Tool descriptions must be enough for an agent with no skill loaded. Gains: an agent can use what the server does. Costs: every behaviour change carries a docs change.
+- **README and docs landing page are separate files** (2026-08-06). The root README and `docs/index.md` are distinct files, never a symlink. Gains: each reads right on GitHub and on the site.
+- **Per-tool pages are generated and verified** (2026-08-07). Per-tool pages under `docs/tools/` are rendered from code by `:updateToolsList`, and `:verifyToolsList` fails `check` on drift. Gains: the site can't disagree with the server. Costs: a build step after every tool change.
+- **Render from the served tools, not a metadata copy** (2026-11-29). The pages are rendered from the tools the server registers. Gains: nothing can disagree with the server, so no parity tests are needed. Costs: no place for metadata the server doesn't serve, so the pages have no error-code tables and no curated JSON examples, and stale pages for removed tools aren't detected. Replaces: the 2026-08-07 design's `ToolRegistry`/`ToolMetadata` copy with parity tests. Rejected: LLM metadata, which nothing consumes.

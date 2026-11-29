@@ -1,0 +1,15 @@
+D|bin
+D|obj
+D|pkg
+D|src
+D|vendor
+D|vendor/github.com
+D|vendor/github.com/pkg
+D|vendor/github.com/pkg/errors
+F|bin/output.go|binary
+F|go.mod|module example.com/test
+F|go.sum|h1:abc
+F|obj/output.go|obj
+F|pkg/api.go|api
+F|src/main.go|main
+F|vendor/github.com/pkg/errors/errors.go|vendor

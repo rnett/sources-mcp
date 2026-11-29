@@ -25,7 +25,7 @@ internal const val READ_SOURCES_TOOL_DESCRIPTION =
         "discoverability, but callers must not assume it is side-effect free. projectRoot must be a nonblank " +
         "absolute local path of at most 4096 characters; UNC paths are unsupported. Omitted or empty scopes " +
         "include all dependencies; otherwise a dependency scope is included iff depScope == userScope || " +
-        "depScope.endsWith(\":\${'$'}userScope\"). forceRefresh=false maps to CACHED and forceRefresh=true maps to " +
+        "depScope.endsWith(\":\$userScope\"). forceRefresh=false maps to CACHED and forceRefresh=true maps to " +
         "FULL_REFRESH. ORT config auto-discovery: global from \$ORT_CONFIG_DIR/config.yml (else ~/.ort) and repo from .ort.yml under projectRoot; use show_active_config to verify. " +
         "Optional ortConfigFile/ortRepoConfigFile overrides take precedence. Returns viewPath, sourcesRoot, sessionId, createdAt, depHash, dependencyCount, scopes, " +
         "up to 200 ordinal-sorted dependency coordinates, and a failedDependencies block with reason phrases " +

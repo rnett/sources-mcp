@@ -44,3 +44,7 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+
+### Design working material ###
+/design/plans/
+/design/references/

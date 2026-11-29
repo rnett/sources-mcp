@@ -1,0 +1,6 @@
+D|pkg
+D|src
+F|go.mod|module example.com/test
+F|go.sum|h1:abc
+F|pkg/api.go|api
+F|src/main.go|main

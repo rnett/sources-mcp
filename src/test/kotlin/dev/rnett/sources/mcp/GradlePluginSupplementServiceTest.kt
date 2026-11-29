@@ -81,7 +81,7 @@ class GradlePluginSupplementServiceTest {
         assertEquals("1.9.22", pkg.id.version)
         assertEquals("pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@1.9.22", pkg.id.toPurl())
         assertEquals(RemoteArtifact.EMPTY, pkg.binaryArtifact)
-        assertEquals(RemoteArtifact.EMPTY, pkg.sourceArtifact)
+        assertEquals("https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.22/kotlin-stdlib-1.9.22-sources.jar", pkg.sourceArtifact.url)
         assertEquals(VcsInfo.EMPTY, pkg.vcs)
     }
 

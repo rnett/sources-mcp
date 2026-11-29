@@ -26,30 +26,119 @@ application {
     )
 }
 
-val updateToolsList by tasks.registering(JavaExec::class) {
+val updateToolsList = tasks.register<JavaExec>("updateToolsList") {
     inputs.files(sourceSets.main.get().runtimeClasspath).withPathSensitivity(PathSensitivity.NONE)
     inputs.files(sourceSets.main.get().kotlin).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.dir(project.rootDir.resolve("docs/tools"))
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("dev.rnett.sources.mcp.UpdateTools")
-    args = listOf(project.rootDir.resolve("docs/tools").absolutePath)
+    args = listOf(project.rootDir.absolutePath)
+    systemProperty("SOURCES_MCP_LOG_DIR", layout.buildDirectory.dir("tool-docs-logs").get().asFile.absolutePath)
 }
 
-val verifyToolsList by tasks.registering(JavaExec::class) {
+val verifyToolsList = tasks.register<JavaExec>("verifyToolsList") {
     inputs.files(sourceSets.main.get().runtimeClasspath).withPathSensitivity(PathSensitivity.NONE)
     inputs.files(sourceSets.main.get().kotlin).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(project.rootDir.resolve("docs/tools")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(project.rootDir.resolve("mkdocs.yml")).withPathSensitivity(PathSensitivity.RELATIVE)
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("dev.rnett.sources.mcp.UpdateTools")
-    args = listOf(project.rootDir.resolve("docs/tools").absolutePath, "--verify")
+    args = listOf(project.rootDir.absolutePath, "--verify")
+    systemProperty("SOURCES_MCP_LOG_DIR", layout.buildDirectory.dir("tool-docs-logs").get().asFile.absolutePath)
+}
+
+/**
+ * Resolves a shell able to run POSIX `sh` scripts on this machine.
+ *
+ * Prefers Git for Windows bash, then any real `sh.exe`/`bash.exe` on PATH
+ * (skipping the WSL launcher `C:\Windows\System32\bash.exe` and WindowsApps
+ * stubs, which are not functional shells), and falls back to `sh`/`bash` on
+ * PATH. Resolution happens at configuration time so the result is a plain
+ * string and stays configuration-cache compatible.
+ */
+fun resolveScriptShell(providerFactory: org.gradle.api.provider.ProviderFactory): String {
+    val gitBashCandidates = listOf(
+        "C:\\Program Files\\Git\\bin\\bash.exe",
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+        "C:\\Program Files (x86)\\Git\\bin\\bash.exe"
+    )
+    for (candidate in gitBashCandidates) {
+        if (File(candidate).isFile) return candidate
+    }
+    val pathValue = providerFactory.environmentVariable("PATH").getOrElse("")
+    for (exe in listOf("sh.exe", "bash.exe")) {
+        for (dir in pathValue.split(";").map { it.trim().trim('"') }.filter { it.isNotBlank() }) {
+            val candidate = File(dir, exe)
+            if (candidate.isFile) {
+                val lower = candidate.absolutePath.lowercase()
+                if (lower.startsWith("c:\\windows\\system32\\bash.exe") ||
+                    lower.startsWith("c:\\windows\\system32\\sh.exe") ||
+                    lower.contains("windowsapps")
+                ) {
+                    continue
+                }
+                return candidate.absolutePath
+            }
+        }
+    }
+    return if (providerFactory.systemProperty("os.name").getOrElse("").lowercase().contains("win")) "sh" else "bash"
+}
+
+/**
+ * FullPath coverage accounting gate.
+ *
+ * Depends on `integrationTest` and runs `scripts/count-full-path.sh`, which
+ * counts `executed = @Tag("full-path-coverage")` tests whose method name
+ * matches `*FullPath*SyncIntegrationTest` with JUnit `executed == true`
+ * (excluding `@Tag("gated-fallback")` per the accounting rule), writes
+ * `build/coverage/full-path-count.json`, and fails when
+ * `executed < 9` or `executed != expectedCoveredInThisRun`.
+ * `expectedCoveredInThisRun` precedence: `-PfullPathExpectedCount` /
+ * `FULL_PATH_EXPECTED` if supplied, else the parsed integrationTest XML
+ * testcase count, else a `grep -r '@Tag("full-path-coverage")'` over the
+ * integrationTest sources. Run with `--info` logging for full diagnostics.
+ */
+val countFullPathCoverage = tasks.register<Exec>("countFullPathCoverage") {
+    group = "verification"
+    description = "Counts FullPath e2e coverage from integrationTest results and enforces the FullPath coverage gate. Depends on integrationTest; fails when executed < 9 or executed != expectedCoveredInThisRun."
+
+    dependsOn(testing.suites.named("integrationTest"))
+
+    val resultsDir = layout.buildDirectory.dir("test-results/integrationTest")
+    val coverageJson = layout.buildDirectory.file("coverage/full-path-count.json")
+    val scriptFile = rootDir.resolve("scripts").resolve("count-full-path.sh")
+    val shell = resolveScriptShell(providers)
+    val expected = providers.gradleProperty("fullPathExpectedCount")
+        .orElse(providers.environmentVariable("FULL_PATH_EXPECTED"))
+        .getOrElse("").trim()
+
+    inputs.dir(resultsDir)
+    inputs.file(scriptFile)
+    outputs.file(coverageJson)
+
+    workingDir(rootDir)
+
+    val commandLineArgs = buildList {
+        add(shell)
+        add(scriptFile.absolutePath)
+        add("--results-dir")
+        add(resultsDir.get().asFile.absolutePath)
+        add("--exclude-tag")
+        add("gated-fallback")
+        if (expected.isNotEmpty()) {
+            add("--expected")
+            add(expected)
+        }
+    }
+    commandLine(commandLineArgs)
 }
 
 tasks.check {
     dependsOn(verifyToolsList)
 }
 
-val zipSkills by tasks.registering(Zip::class) {
-    from("src/mainskills")
+val zipSkills = tasks.register<Zip>("zipSkills") {
+    from("src/main/skills")
     archiveFileName.set("skills.zip")
     destinationDirectory.set(layout.buildDirectory.dir("generated/resources/skills"))
 }
@@ -69,39 +158,11 @@ dependencies {
     api(libs.commons.io)
 
     api(libs.kotlin.reflect)
-    api(libs.schema.kenerator.core)
-    api(libs.schema.kenerator.serialization)
-    api(libs.schema.kenerator.jsonschema)
     api(libs.kotlinx.serialization.json)
-
-    api(libs.flexmark.html2md)
 
     api(libs.kotlinx.coroutines.core)
     api(libs.mcp.sdk)
-    api(libs.jsoup)
-    api(libs.koin.core)
-    api(libs.koin.ktor)
-    api(libs.koin.logger.slf4j)
-    api(libs.ktor.server.netty)
-    api(libs.ktor.server.di)
-    api(libs.ktor.server.sse)
-    api(libs.ktor.serialization.kotlinx.json)
-    api(libs.ktor.server.config.yaml)
-    api(libs.ktor.client.cio)
-    api(libs.ktor.client.content.negotiation)
-    api(libs.ktor.serialization.kotlinx.xml)
-    api(libs.ktor.serialization.kotlinx.json)
     api(libs.logback.classic)
-
-    api(libs.lucene.core)
-    api(libs.lucene.codecs)
-    api(libs.lucene.analysis.common)
-    api(libs.lucene.queryparser)
-    api(libs.lucene.highlighter)
-
-    api(libs.treesitter)
-    api(libs.treesitter.java)
-    api(libs.treesitter.kotlin)
 
     api(libs.ort.model)
     api(libs.ort.analyzer)
@@ -111,7 +172,7 @@ dependencies {
 
     testImplementation(libs.mcp.sdk.testing)
 
-    testFixturesApi(project)
+    testFixturesApi(project(":"))
     testFixturesApi(libs.ort.model)
     testFixturesApi(libs.ort.analyzer)
     testFixturesApi(libs.ort.downloader)
@@ -121,11 +182,6 @@ dependencies {
     testFixturesApi(libs.kotlinx.coroutines.test)
     testFixturesApi(libs.junit.jupiter)
     testFixturesApi(libs.mockk)
-    testFixturesApi(libs.koin.test)
-    testFixturesApi(libs.koin.test.junit5)
-    testFixturesApi(libs.ktor.client.cio)
-    testFixturesApi(libs.ktor.client.content.negotiation)
-    testFixturesApi(libs.ktor.client.mock)
 }
 
 kotlin {
@@ -144,7 +200,7 @@ val isCI = providers.environmentVariable("CI").orNull != null
 
 testing {
     suites {
-        val integrationTest by registering(JvmTestSuite::class) {
+        register<JvmTestSuite>("integrationTest") {
             dependencies {
                 implementation(project())
                 implementation(project.dependencies.testFixtures(project()))
@@ -227,6 +283,7 @@ buildConfig {
 
 tasks.shadowJar {
     archiveClassifier = ""
+    isZip64 = true
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     mergeServiceFiles()
     manifest {

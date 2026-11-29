@@ -1,4 +1,4 @@
-﻿package dev.rnett.sources.mcp
+package dev.rnett.sources.mcp
 
 import io.mockk.coEvery
 import io.mockk.every

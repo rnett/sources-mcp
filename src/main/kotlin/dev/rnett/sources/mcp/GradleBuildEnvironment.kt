@@ -3,11 +3,15 @@ package dev.rnett.sources.mcp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.ossreviewtoolkit.model.Hash
 import org.ossreviewtoolkit.model.Identifier
 import org.ossreviewtoolkit.model.Package
 import org.ossreviewtoolkit.model.RemoteArtifact
 import org.ossreviewtoolkit.model.VcsInfo
 import org.slf4j.LoggerFactory
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -76,8 +80,9 @@ interface GradleRunStrategy {
 /**
  * Real [GradleRunStrategy] backed by [ProcessBuilder]. The process factory ([spawner]) is injectable
  * for deterministic tests; it receives the resolved command, working directory, and error-redirect
- * flag. Uses timed `waitFor` + `destroyForcibly` (Invariants #18/#21) and bounds output to
- * [maxOutputBytes] bytes.
+ * flag. Uses timed `waitFor` + `destroyForcibly` (Invariants #18/#21) and keeps the first
+ * [maxOutputBytes] bytes of output. Output is read while the process runs, so a large tree never
+ * fills the pipe and stalls Gradle until the timeout. A non-zero exit is [RunOutcome.Failed].
  */
 internal class ProcessGradleRunStrategy(
     private val spawner: (command: List<String>, directory: java.io.File, redirectErrorStream: Boolean) -> Process =
@@ -102,16 +107,20 @@ internal class ProcessGradleRunStrategy(
         }
         return try {
             val process = spawner(args, projectRoot.toFile(), true)
-            process.inputStream.use { stream ->
-                val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-                if (!finished) {
-                    process.destroyForcibly()
-                    logger.warn("Gradle buildEnvironment timed out for {}", projectRoot.fileName)
-                    return RunOutcome.Timeout
-                }
-                // Bound output to maxOutputBytes; truncation is acceptable defensive behavior.
-                RunOutcome.Output(String(stream.readNBytes(maxOutputBytes), Charsets.UTF_8))
+            val output = BoundedOutputReader(process.inputStream, maxOutputBytes).also { it.start() }
+            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS) && output.awaitUntil(deadlineNanos)
+            if (!finished) {
+                destroyProcessTree(process)
+                logger.warn("Gradle buildEnvironment timed out for {}", projectRoot.fileName)
+                return RunOutcome.Timeout
             }
+            val exitCode = process.exitValue()
+            if (exitCode != 0) {
+                logger.warn("Gradle buildEnvironment exited with code {} for {}", exitCode, projectRoot.fileName)
+                return RunOutcome.Failed
+            }
+            RunOutcome.Output(output.text())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -119,6 +128,59 @@ internal class ProcessGradleRunStrategy(
             RunOutcome.Failed
         }
     }
+
+    /**
+     * Kills [process] and everything it started. On Windows `gradlew.bat` runs Gradle as a child of
+     * `cmd.exe`, and `destroyForcibly()` alone kills only `cmd.exe`, leaving Gradle running with the
+     * output pipe open.
+     */
+    private fun destroyProcessTree(process: Process) {
+        try {
+            process.descendants().forEach { it.destroyForcibly() }
+        } catch (e: UnsupportedOperationException) {
+            logger.debug("Cannot list child processes of the Gradle buildEnvironment run", e)
+        }
+        process.destroyForcibly()
+    }
+}
+
+/**
+ * Reads a process's output on a daemon thread until end of stream, keeping the first [maxBytes]
+ * bytes and discarding the rest, so the process never blocks writing to a full pipe. The thread is
+ * not joined on timeout: once the process tree is destroyed, every holder of the pipe is gone, the
+ * stream ends, and with it the thread.
+ */
+private class BoundedOutputReader(private val stream: InputStream, private val maxBytes: Int) {
+    private val kept = ByteArrayOutputStream()
+    private val thread = Thread(::drain, "gradle-build-environment-output").apply { isDaemon = true }
+
+    fun start() = thread.start()
+
+    private fun drain() {
+        try {
+            stream.use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    val room = maxBytes - kept.size()
+                    if (room > 0) kept.write(buffer, 0, minOf(read, room))
+                }
+            }
+        } catch (_: IOException) {
+            // A broken pipe after the process tree was destroyed ends the read like end of stream.
+        }
+    }
+
+    /** Waits until the whole output has been read or [deadlineNanos] passes; true when fully read. */
+    fun awaitUntil(deadlineNanos: Long): Boolean {
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+        thread.join(remainingMs.coerceAtLeast(1))
+        return !thread.isAlive
+    }
+
+    /** The kept output; call only after [awaitUntil] returned true. */
+    fun text(): String = String(kept.toByteArray(), Charsets.UTF_8)
 }
 
 /**
@@ -243,9 +305,19 @@ class GradleBuildEnvironmentResolver(
 }
 
 /**
+ * Builds a Maven Central sources JAR URL for the given coordinates.
+ */
+internal fun mavenCentralSourcesArtifact(group: String, name: String, version: String): RemoteArtifact =
+    RemoteArtifact(
+        url = "https://repo1.maven.org/maven2/${group.replace('.', '/')}/$name/$version/$name-$version-sources.jar",
+        hash = Hash.NONE,
+    )
+
+/**
  * Maps a parsed `group:name:version` coordinate to a supplementary [Package] carrying a real Maven
- * identity and no fabricated version. `binaryArtifact`/`sourceArtifact`/`vcs` are explicitly EMPTY so
- * download/CAS keys resolve via the Maven `purl` (`pkg:maven/<group>/<name>@<version>`).
+ * identity and a Maven Central sources URL in `sourceArtifact`. `binaryArtifact`/`vcs` are explicitly EMPTY so
+ * download/CAS keys resolve via the Maven `purl` (`pkg:maven/<group>/<name>@<version>`), while
+ * `sourceArtifact` points to the canonical `-sources.jar` on Maven Central.
  */
 internal fun toPackageFromCoordinate(coordinate: String): Package? {
     val parts = coordinate.split(":")
@@ -263,7 +335,7 @@ internal fun toPackageFromCoordinate(coordinate: String): Package? {
         description = "Gradle buildscript classpath (supplementary, buildEnvironment)",
         homepageUrl = "",
         binaryArtifact = RemoteArtifact.EMPTY,
-        sourceArtifact = RemoteArtifact.EMPTY,
+        sourceArtifact = mavenCentralSourcesArtifact(group, name, version),
         vcs = VcsInfo.EMPTY,
     )
 }

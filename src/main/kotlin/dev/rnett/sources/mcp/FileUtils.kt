@@ -56,6 +56,22 @@ object FileUtils {
     }
 
     /**
+     * Writes [text] to [target] so that readers see either the previous file or the complete new
+     * one, never a partial write: the text goes to a sibling temp file, which is then atomically
+     * moved over [target]. The temp file is removed if the write or the move fails.
+     */
+    fun writeTextAtomically(target: Path, text: String) {
+        val temp = target.resolveSibling("${target.fileName}.tmp")
+        try {
+            Files.writeString(temp, text)
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Exception) {
+            Files.deleteIfExists(temp)
+            throw e
+        }
+    }
+
+    /**
      * Recursively deletes the file or directory tree rooted at [path], clearing the read-only
      * attribute on every entry first. Git checkouts on Windows create read-only pack files under
      * `.git/objects/pack` that NIO refuses to delete while the attribute is set, which makes plain

@@ -4,15 +4,15 @@
 
 | Capability | Status | Evidence |
 |---|---|---|
-| Tool Metadata | Operational | ToolRegistry.kt + UpdateTools.kt deterministic render/verify/write; docs/tools/{sync_dependencies,check_dependencies,read_dependency_sources}.md; mkdocs.yml explicit nav; AGENTS.md:15 wording |
-| MCP Server | Operational | `roadmap.md:31` Phase 1 COMPLETE; stdio transport per `openspec/specs/mcp-server-bootstrap/spec.md:9`; `SourcesMcpServerKt` + tool registration |
-| Skills | Evolving | one skill artifact (`src/main/skills/read-dependency-sources/SKILL.md`) describing the three-tool workflow; per-skill/per-tool pages deferred to Phase 5 item 5 |
-| CAS | Evolving | `DependencySourcesDownloader.kt:115,146` atomic moves; `norm-v1-<rawCasKey>` keys; `roadmap.md:58,96,151` Phase 2a/2b + CAS cleanup COMPLETE; indices deferred (Virtual Searching) |
-| Session View | Operational | `roadmap.md:126,132` `read_sources` + scope-aware `check_dependencies` COMPLETE; `SourcesViewService.kt` `sessionId`/`viewsDir`/`manifest.json`/junctions |
-| Immutable CAS Model | Evolving | `DependencySourcesDownloader.kt:115,146` immutable commit; `AGENTS.md:34` [todo] framing; generational-index framing unverifiable |
-| Virtual Searching | DEFERRED | `roadmap.md:129-130` `search_sources` DEFERRED "search remains agent-side"; `SKILL.md:16` "Search/index is unavailable" |
-| Isolated State | Evolving | `SourcesViewService.kt` per-sync `sessionId`; `viewCache` keyed by `(projectRoot, scopes)`; `roadmap.md:148-149` cache boundedness not COMPLETE |
-| `search_sources` | DEFERRED | `roadmap.md:129-130` DEFERRED "search remains agent-side"; `SKILL.md:16`; `ReadSourcesTools.kt:31-32` |
+| Tool Metadata | Operational | `UpdateTools.kt` renders `docs/tools/{check_dependencies,read_dependency_sources,show_active_config,sync_dependencies}.md` from the served tools; `:verifyToolsList` (part of `check`) fails on drift; `design/agent-docs/README.md` |
+| MCP Server | Operational | `SourcesMcpServer.kt` registers four tools and serves them over `StdioServerTransport`; `design/README.md` decision "Stdio only" |
+| Skills | Evolving | one skill artifact (`src/main/skills/read-dependency-sources/SKILL.md`) describing the four-tool workflow; `zipSkills` packs it into `skills.zip` |
+| CAS | Evolving | `DependencySourcesDownloader.kt` atomic moves; `norm-v1-<rawCasKey>` keys; `CasGarbageCollector.kt`; `design/cas/README.md`; no indices (see Virtual Searching) |
+| Session View | Operational | `SourcesViewService.kt` `sessionId`/`viewsDir`/`manifest.json`/junctions; `design/source-views/README.md` |
+| Immutable CAS Model | Evolving | `DependencySourcesDownloader.kt` temp-directory-then-move commit; `design/cas/README.md` "Atomic writes"; `manifest.json` written via temp file and atomic move |
+| Virtual Searching | DEFERRED | `design/README.md` "Maybe, one day, search on the server"; `SKILL.md` "Search/index is unavailable" |
+| Isolated State | Operational | each sync writes a new `cache/views/<uuid>/`; `viewCache` keyed by `(projectRoot, scopes)` and capped at 100 entries (`ViewCacheManager.kt`); invariants #16, #22, #23, #30 in `design/invariants.md` |
+| `search_sources` | DEFERRED | `design/README.md` "Maybe, one day, search on the server"; `SKILL.md`; `ReadSourcesTools.kt` |
 
 ---
 
@@ -20,11 +20,11 @@
 
 ## 1. Purpose & Bootstrapping Status
 
-`Sources MCP` is an MCP server in Kotlin for dependency sources: it analyzes a project's dependencies, downloads and normalizes their sources into an immutable CAS, and materializes ephemeral session views that agents search with their own filesystem tools. The project is **bootstrapping** (version `0.0.1-SNAPSHOT`): features marked `[todo]` in `AGENTS.md` or `DEFERRED` in `roadmap.md`/`GAP_ANALYSIS.md` (e.g., `search_sources`) are **not** complete.
+`Sources MCP` is an MCP server in Kotlin for dependency sources: it analyzes a project's dependencies, downloads and normalizes their sources into an immutable CAS, and materializes ephemeral session views that agents search with their own filesystem tools. The project is **bootstrapping** (version `0.0.1-SNAPSHOT`): features marked not built in the [design pages](https://github.com/rnett/sources-mcp/blob/main/design/README.md), or Planned or DEFERRED in the table above (e.g., `search_sources`), are **not** complete.
 
 ## 2. System Context
 
-The server is an MCP server built with the **MCP Kotlin SDK** running over the configured **stdio transport** (`StdioServerTransport`), with main class `SourcesMcpServerKt`; ORT (OSS Review Toolkit) is used **as a library**, not a CLI. The stdio transport is the configured behavior per `openspec/specs/mcp-server-bootstrap/spec.md:9`, and there is **no active Ktor/HTTP/SSE listener**. `src/main/resources/application.yaml` exists (declaring `ktor.deployment.port: 47833`) but is **inert / declared-but-unused**: the running server binds stdio, not that port.
+The server is an MCP server built with the **MCP Kotlin SDK** running over the configured **stdio transport** (`StdioServerTransport`), with main class `SourcesMcpServerKt`; ORT (OSS Review Toolkit) is used **as a library**, not a CLI. Stdio is the only transport (the "Stdio only" decision in `design/README.md`), and there is **no HTTP/SSE listener**.
 
 ## 3. CAS (Content-Addressable Storage)
 
@@ -36,15 +36,15 @@ Ephemeral, project-level directory under `cache/views/` containing junctions/sym
 
 ## 5. ORT Integration
 
-ORT components (analyzer, downloader, package-manager plugins) are used as libraries. Prefer `gradle-inspector` over the legacy `gradle` package manager, and ALWAYS filter out the `Unmanaged` package manager from `PackageManagerFactory.ALL` to ensure reliable detection of real projects (`AGENTS.md:28`).
+ORT components (analyzer, downloader, package-manager plugins) are used as libraries. Prefer `gradle-inspector` over the legacy `gradle` package manager, and ALWAYS filter out the `Unmanaged` package manager from `PackageManagerFactory.ALL` to ensure reliable detection of real projects (`design/invariants.md`, ORT).
 
 ## 6. Tools & Skills Surface
 
-Three MCP tools are registered: `sync_dependencies`, `check_dependencies`, and `read_dependency_sources` (per `openspec/specs/mcp-server-bootstrap/spec.md:9`). The skill surface is a single artifact, [`src/main/skills/read-dependency-sources/SKILL.md`](https://github.com/rnett/sources-mcp/blob/main/src/main/skills/read-dependency-sources/SKILL.md), coordinating the three-tool workflow; per-tool/per-skill reference pages are auto-generated by Phase 5 Item 5.
+Four MCP tools are registered (`SourcesMcpServer.kt`): `read_dependency_sources`, `check_dependencies`, `sync_dependencies`, and `show_active_config`. The skill surface is a single artifact, [`src/main/skills/read-dependency-sources/SKILL.md`](https://github.com/rnett/sources-mcp/blob/main/src/main/skills/read-dependency-sources/SKILL.md), coordinating the four-tool workflow. Each tool has a reference page under `docs/tools/`, generated from the served tools by `./gradlew :updateToolsList` and checked by `:verifyToolsList`.
 
 ## 7. View Lifecycle & Normalization
 
-The **A1 external view directory** decision (views in `cache/views/{uuid}/sources/`, time-based pruning) is documented in [View Lifecycle & Session Management Design](design/view-lifecycle-management.md). Source normalization follows the 9-step pipeline (extraction & flattening, monorepo isolation, global pruning, ecosystem detection, VCS blacklist, targeted pruning, structural reorganization, KMP cross-artifact deduplication, finalization) described in [`NORMALIZATION.md`](https://github.com/rnett/sources-mcp/blob/main/NORMALIZATION.md).
+The **external view directory** decision (views in `cache/views/{uuid}/sources/` under the working directory, time-based pruning) is recorded in [`design/source-views/`](https://github.com/rnett/sources-mcp/blob/main/design/source-views/README.md). Source normalization follows the 9-step pipeline (extraction & flattening, monorepo isolation, global pruning, ecosystem detection, VCS blacklist, targeted pruning, structural reorganization, KMP cross-artifact deduplication, finalization) described in [`design/normalization/`](https://github.com/rnett/sources-mcp/blob/main/design/normalization/README.md).
 
 ## Flow
 

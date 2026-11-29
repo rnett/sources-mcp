@@ -64,6 +64,12 @@ jobs:
           enable-stack: true
           stack-no-global: true
 
+      - name: Setup Bower
+        run: npm install -g bower
+
+      - name: Setup Conan
+        run: pipx install conan
+
       - name: Verify toolchains
         run: |
           set -euo pipefail
@@ -78,6 +84,8 @@ jobs:
           dart --version
           sbt --version
           stack --version
+          bower --version
+          conan --version
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6

@@ -19,7 +19,6 @@ import java.util.UUID
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
-import kotlin.io.path.writeText
 import kotlin.time.Duration as KotlinDuration
 import kotlin.time.Duration.Companion.minutes
 
@@ -105,7 +104,7 @@ class SourcesViewService(
                 sessionId = sessionId
             )
             val filteredPrimary = scopeFilterService.filterPackagesByScopes(analyzeResult.result, scopes)
-            val gradleDetected = analyzeResult.managedFiles.managedFiles.keys.any { it.descriptor.id == "Gradle" }
+            val gradleDetected = analyzeResult.managedFiles.managedFiles.keys.any { it.descriptor.id == "Gradle" || it.descriptor.id == "GradleInspector" }
             var supplementaryWarning: String? = null
             val supplementaryPackages: List<Package> = if (gradleDetected) {
                 val gradlePkgs = when (val result = try {
@@ -199,7 +198,8 @@ class SourcesViewService(
                         hasSupplementary = supplementaryIds.isNotEmpty() && dependencies.any { it.isSupplementary },
                         configProvenance = configProvenance
                     ).also { completedManifest ->
-                        baseDir.resolve("manifest.json").writeText(
+                        FileUtils.writeTextAtomically(
+                            baseDir.resolve("manifest.json"),
                             json.encodeToString(ViewManifest.serializer(), completedManifest)
                         )
                     }

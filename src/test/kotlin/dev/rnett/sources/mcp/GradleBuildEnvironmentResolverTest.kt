@@ -12,8 +12,14 @@ import org.ossreviewtoolkit.model.RemoteArtifact
 import org.ossreviewtoolkit.model.VcsInfo
 import org.ossreviewtoolkit.model.utils.toPurl
 import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.nio.file.Path
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -58,6 +64,58 @@ class GradleBuildEnvironmentResolverTest {
             lastMaxOutputBytes = maxOutputBytes
             throwable?.let { throw it }
             return result
+        }
+    }
+
+    /**
+     * A fake [Process] whose output goes through a bounded pipe written by its own thread. Like a
+     * real process, it cannot finish until its output has been read, and then exits with [exitCode].
+     */
+    private class PipeBackedProcess(output: ByteArray, private val exitCode: Int) : Process() {
+        private val sink = PipedOutputStream()
+        private val source = PipedInputStream(sink, PIPE_BYTES)
+        private val writer = Thread {
+            try {
+                sink.use { it.write(output) }
+            } catch (_: IOException) {
+                // The reader closed the pipe (process destroyed).
+            }
+        }.apply { isDaemon = true; start() }
+
+        @Volatile
+        var destroyed = false
+
+        override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
+        override fun getInputStream(): InputStream = source
+        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+
+        override fun waitFor(): Int {
+            writer.join()
+            return exitCode
+        }
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            writer.join(unit.toMillis(timeout).coerceAtLeast(1))
+            return !writer.isAlive
+        }
+
+        override fun exitValue(): Int {
+            if (writer.isAlive) throw IllegalThreadStateException("process has not exited")
+            return exitCode
+        }
+
+        override fun destroy() {
+            destroyed = true
+            source.close()
+        }
+
+        override fun destroyForcibly(): Process {
+            destroy()
+            return this
+        }
+
+        companion object {
+            const val PIPE_BYTES = 64 * 1024
         }
     }
 
@@ -171,6 +229,11 @@ class GradleBuildEnvironmentResolverTest {
         var destroyed = false
         every { process.destroyForcibly() } answers { destroyed = true; null }
         every { process.inputStream } returns ByteArrayInputStream(ByteArray(0))
+        // gradlew.bat runs Gradle as a child of cmd.exe; the child must be killed too.
+        val child = mockk<ProcessHandle>()
+        var childDestroyed = false
+        every { child.destroyForcibly() } answers { childDestroyed = true; true }
+        every { process.descendants() } answers { java.util.stream.Stream.of(child) }
 
         val resolver = GradleBuildEnvironmentResolver(
             runStrategy = ProcessGradleRunStrategy(spawner = { _, _, _ -> process }),
@@ -182,6 +245,7 @@ class GradleBuildEnvironmentResolverTest {
         assertTrue(result is BuildEnvironmentResult.Failure)
         assertEquals(BuildEnvironmentFailureReason.TIMEOUT, result.reason)
         assertTrue(destroyed, "destroyForcibly must be invoked on timeout")
+        assertTrue(childDestroyed, "child processes must be destroyed on timeout")
     }
 
     @Test
@@ -191,6 +255,7 @@ class GradleBuildEnvironmentResolverTest {
         every { process.waitFor(any(), any()) } returns true
         every { process.inputStream } returns ByteArrayInputStream(large)
         every { process.destroyForcibly() } returns null
+        every { process.exitValue() } returns 0
 
         val runner = ProcessGradleRunStrategy(spawner = { _, _, _ -> process })
 
@@ -203,11 +268,42 @@ class GradleBuildEnvironmentResolverTest {
     }
 
     @Test
+    fun outputLargerThanThePipeIsReadWhileTheProcessRuns() = runTest {
+        // The fake process only exits once all its output has been consumed, like a real process
+        // blocked writing to a full pipe. Reading only after waitFor would time out here.
+        val process = PipeBackedProcess(output = ByteArray(16 * PipeBackedProcess.PIPE_BYTES) { 'x'.code.toByte() }, exitCode = 0)
+        val runner = ProcessGradleRunStrategy(spawner = { _, _, _ -> process })
+
+        val outcome = withContext(Dispatchers.IO) {
+            runner.run(null, tempDir, 30_000L, offline = false, maxOutputBytes = 1024)
+        }
+
+        assertTrue(outcome is RunOutcome.Output, "large output must not stall the process: $outcome")
+        assertEquals("x".repeat(1024), outcome.text, "output beyond maxOutputBytes is discarded")
+        assertFalse(process.destroyed, "a process that exits normally is not destroyed")
+    }
+
+    @Test
+    fun nonZeroExitIsAFailureEvenWithParsableOutput() = runTest {
+        val process = PipeBackedProcess(output = "+--- g:name:1.0\n".toByteArray(), exitCode = 1)
+        val resolver = GradleBuildEnvironmentResolver(
+            runStrategy = ProcessGradleRunStrategy(spawner = { _, _, _ -> process }),
+            timeoutMs = 30_000L,
+        )
+
+        val result = resolver.resolve(tempDir)
+
+        assertTrue(result is BuildEnvironmentResult.Failure, "non-zero exit must not yield packages: $result")
+        assertEquals(BuildEnvironmentFailureReason.NETWORK, result.reason)
+    }
+
+    @Test
     fun argShapeIncludesConsolePlainQuietAndOfflineWhenFlagSet() = runTest {
         val process = mockk<Process>()
         every { process.waitFor(any(), any()) } returns true
         every { process.inputStream } returns ByteArrayInputStream(ByteArray(0))
         every { process.destroyForcibly() } returns null
+        every { process.exitValue() } returns 0
 
         val captured = mutableListOf<List<String>>()
         val runner = ProcessGradleRunStrategy(spawner = { command, _, _ ->
@@ -251,7 +347,7 @@ class GradleBuildEnvironmentResolverTest {
         assertEquals("1.9.22", stdlib.id.version)
         assertEquals("pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@1.9.22", stdlib.id.toPurl())
         assertEquals(RemoteArtifact.EMPTY, stdlib.binaryArtifact)
-        assertEquals(RemoteArtifact.EMPTY, stdlib.sourceArtifact)
+        assertEquals("https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.22/kotlin-stdlib-1.9.22-sources.jar", stdlib.sourceArtifact.url)
         assertEquals(VcsInfo.EMPTY, stdlib.vcs)
     }
 

@@ -199,6 +199,12 @@ class ReadSourcesToolsTest {
     }
 
     @Test
+    fun descriptionStatesTheScopeRuleAsLiteralText() {
+        assertContains(READ_SOURCES_TOOL_DESCRIPTION, "depScope == userScope || depScope.endsWith(\":\$userScope\")")
+        assertFalse(READ_SOURCES_TOOL_DESCRIPTION.contains("\${'"), "no unexpanded Kotlin template text")
+    }
+
+    @Test
     fun metadataAndSkillDiscloseTheSameMaterializingContract() {
         assertEquals(false, READ_SOURCES_TOOL_ANNOTATIONS.readOnlyHint)
         assertEquals(true, READ_SOURCES_TOOL_ANNOTATIONS.destructiveHint)

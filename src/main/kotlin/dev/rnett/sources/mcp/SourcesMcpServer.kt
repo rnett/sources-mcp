@@ -15,6 +15,7 @@ import io.modelcontextprotocol.kotlin.sdk.server.StdioServerTransport
 import io.modelcontextprotocol.kotlin.sdk.shared.Transport
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -71,15 +72,26 @@ open class SourcesMcpServer(
         check(!stopped) { "Server has been stopped" }
 
         val currentServer = server ?: buildServer().also { newServer ->
-            syncCheckTools.registerAll(newServer)
-            readSourcesTools.registerAll(newServer)
-            showActiveConfigTool.registerAll(newServer)
+            registerTools(newServer)
             cleanupService.start()
             server = newServer
         }
 
         currentServer.createSession(transport)
     }
+
+    private fun registerTools(server: Server) {
+        syncCheckTools.registerAll(server)
+        readSourcesTools.registerAll(server)
+        showActiveConfigTool.registerAll(server)
+    }
+
+    /**
+     * The tools this server serves, as clients list them, from a fresh unconnected server.
+     * Starts nothing and needs no network; `UpdateTools` renders the per-tool docs from it.
+     */
+    internal suspend fun servedTools(): List<Tool> =
+        buildServer().also { registerTools(it) }.tools.values.map { it.tool }
 
     fun start() {
         try {
@@ -128,6 +140,8 @@ internal fun SourcesMcpServer.registerShutdownHook(): Thread {
 }
 
 fun main() {
+    // kotlin-logging (used by dependencies) prints a startup line to stdout, which is the MCP stdio channel.
+    System.setProperty("kotlin-logging.logStartupMessage", "false")
     val app = SourcesMcpServer()
     app.registerShutdownHook()
     app.start()

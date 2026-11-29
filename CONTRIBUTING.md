@@ -4,15 +4,15 @@
 
 | Capability | Status | Evidence |
 |---|---|---|
-| Tool Metadata | Operational | ToolRegistry.kt + UpdateTools.kt deterministic render/verify/write; docs/tools/{sync_dependencies,check_dependencies,read_dependency_sources}.md; mkdocs.yml explicit nav; AGENTS.md:15 wording |
-| MCP Server | Operational | `roadmap.md:31` Phase 1 COMPLETE; stdio transport per `openspec/specs/mcp-server-bootstrap/spec.md:9`; `SourcesMcpServerKt` + tool registration |
-| Skills | Evolving | one skill artifact (`src/main/skills/read-dependency-sources/SKILL.md`) describing the three-tool workflow; per-skill/per-tool pages deferred to Phase 5 item 5 |
-| CAS | Evolving | `DependencySourcesDownloader.kt:115,146` atomic moves; `norm-v1-<rawCasKey>` keys; `roadmap.md:58,96,151` Phase 2a/2b + CAS cleanup COMPLETE; indices deferred (Virtual Searching) |
-| Session View | Operational | `roadmap.md:126,132` `read_sources` + scope-aware `check_dependencies` COMPLETE; `SourcesViewService.kt` `sessionId`/`viewsDir`/`manifest.json`/junctions |
-| Immutable CAS Model | Evolving | `DependencySourcesDownloader.kt:115,146` immutable commit; `AGENTS.md:34` [todo] framing; generational-index framing unverifiable |
-| Virtual Searching | DEFERRED | `roadmap.md:129-130` `search_sources` DEFERRED "search remains agent-side"; `SKILL.md:16` "Search/index is unavailable" |
-| Isolated State | Evolving | `SourcesViewService.kt` per-sync `sessionId`; `viewCache` keyed by `(projectRoot, scopes)`; `roadmap.md:148-149` cache boundedness not COMPLETE |
-| `search_sources` | DEFERRED | `roadmap.md:129-130` DEFERRED "search remains agent-side"; `SKILL.md:16`; `ReadSourcesTools.kt:31-32` |
+| Tool Metadata | Operational | `UpdateTools.kt` renders `docs/tools/{check_dependencies,read_dependency_sources,show_active_config,sync_dependencies}.md` from the served tools; `:verifyToolsList` (part of `check`) fails on drift; `design/agent-docs/README.md` |
+| MCP Server | Operational | `SourcesMcpServer.kt` registers four tools and serves them over `StdioServerTransport`; `design/README.md` decision "Stdio only" |
+| Skills | Evolving | one skill artifact (`src/main/skills/read-dependency-sources/SKILL.md`) describing the four-tool workflow; `zipSkills` packs it into `skills.zip` |
+| CAS | Evolving | `DependencySourcesDownloader.kt` atomic moves; `norm-v1-<rawCasKey>` keys; `CasGarbageCollector.kt`; `design/cas/README.md`; no indices (see Virtual Searching) |
+| Session View | Operational | `SourcesViewService.kt` `sessionId`/`viewsDir`/`manifest.json`/junctions; `design/source-views/README.md` |
+| Immutable CAS Model | Evolving | `DependencySourcesDownloader.kt` temp-directory-then-move commit; `design/cas/README.md` "Atomic writes"; `manifest.json` written via temp file and atomic move |
+| Virtual Searching | DEFERRED | `design/README.md` "Maybe, one day, search on the server"; `SKILL.md` "Search/index is unavailable" |
+| Isolated State | Operational | each sync writes a new `cache/views/<uuid>/`; `viewCache` keyed by `(projectRoot, scopes)` and capped at 100 entries (`ViewCacheManager.kt`); invariants #16, #22, #23, #30 in `design/invariants.md` |
+| `search_sources` | DEFERRED | `design/README.md` "Maybe, one day, search on the server"; `SKILL.md`; `ReadSourcesTools.kt` |
 
 ---
 
@@ -20,7 +20,7 @@
 
 ## Setup
 
-Clone the repository and build with the Gradle wrapper (JDK 21 toolchain):
+Clone the repository and build with the Gradle wrapper (JDK 25 toolchain):
 
 ```
 ./gradlew build
@@ -44,11 +44,11 @@ Run the full suite (`test integrationTest`) together for any change; integration
 
 ## Relationship to AGENTS.md
 
-[`AGENTS.md`](AGENTS.md) is the project memory and the normative contract for this repository. The numbered **View Service Invariants #13–32** there are normative for view/CAS/concurrency work: follow them when touching `SourcesViewService`, view lifecycle, CAS, or concurrency code. They are intentionally **not duplicated** in this guide — this file points at them to keep a single source of truth.
+[`AGENTS.md`](AGENTS.md) is the project memory for this repository. The design lives in [`design/`](design/README.md): one folder per feature with its stories and decisions, and [`design/invariants.md`](design/invariants.md), the implementation rules (including the numbered invariants #13–32) to follow before changing code. They are intentionally **not duplicated** in this guide — this file points at them to keep a single source of truth.
 
 ## Documentation
 
-The documentation site is built with mkdocs-material + mike (`python -m mkdocs build --strict` must pass with zero warnings). After changing tool descriptions or structure in Kotlin source, run `./gradlew :updateToolsList` (verified by `:verifyToolsList`, wired into `check` via `build.gradle.kts:47-49`) to sync `docs/tools/*.md`.
+The documentation site is built with mkdocs-material + mike (`python -m mkdocs build --strict` must pass with zero warnings). After changing tool descriptions or structure in Kotlin source, run `./gradlew :updateToolsList` to regenerate the per-tool pages `docs/tools/<name>.md` from the tools the server registers. `:verifyToolsList`, wired into `check`, fails when a page drifts or when `mkdocs.yml` has no nav line for a served tool. A new tool's nav line is added by hand, and a removed tool's page is deleted by hand.
 
 ## License
 

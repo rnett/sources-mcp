@@ -1,4 +1,4 @@
-﻿package dev.rnett.sources.mcp
+package dev.rnett.sources.mcp
 
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent

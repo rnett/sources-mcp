@@ -1,0 +1,11 @@
+D|build
+D|dist
+D|example.egg-info
+D|nested
+D|nested/example.dist-info
+D|src
+F|build/generated.py|generated
+F|dist/example.py|distribution
+F|example.egg-info/PKG-INFO|metadata
+F|nested/example.dist-info/METADATA|metadata
+F|src/example.py|source

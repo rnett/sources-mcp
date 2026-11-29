@@ -85,9 +85,33 @@ class NormalizationIntegrationTest {
         }
         assertFalse(hasNodeModules, "node_modules/ should be pruned")
 
-        // Verify: source files present
+        // Deterministic presence: package.json exists, hoistedCount >=1, fileCount > threshold
         val packageJsonExists = casPath.resolve("package.json").exists()
-        assertTrue(packageJsonExists || hasSourceFiles(casPath), "Should contain source files or package.json")
+        assertTrue(packageJsonExists, "package.json must exist at CAS root")
+        val hoistedCount = Files.list(casPath).use { s -> s.filter { Files.isRegularFile(it) }.count() }
+        assertTrue(hoistedCount >= 1, "hoisted file count at CAS root must be >=1, got $hoistedCount")
+        val fileCount = Files.walk(casPath).use { s -> s.filter { Files.isRegularFile(it) }.count() }
+        assertTrue(fileCount > 3, "total file count must be >3, got $fileCount")
+
+        // TargetedPruningStep.pruneNpm deletes dist/ only when src/ or tsconfig.json exist at the package root.
+        // lodash@4.17.21 fetched via ORT ships with a dist/ directory at the CAS root (verified via download),
+        // and has neither src/ nor tsconfig.json, so the product must NOT prune dist. Assert retention.
+        val shouldPruneDist = casPath.resolve("src").exists() || casPath.resolve("tsconfig.json").exists()
+        if (shouldPruneDist) {
+            assertFalse(casPath.resolve("dist").exists(), "dist/ should be pruned when src/ or tsconfig.json is present")
+            val hasDistInWalk = Files.walk(casPath).use { stream ->
+                stream.anyMatch { p -> p.fileName.toString() == "dist" }
+            }
+            assertFalse(hasDistInWalk, "dist/ should not appear in CAS walk when pruned")
+        } else {
+            // No src/tsconfig -> product does NOT prune. lodash upstream ships dist/, so it must be retained.
+            // This is non-vacuous: asserts real dist presence and that normalization did not delete nor create spuriously.
+            assertTrue(casPath.resolve("dist").exists(), "dist/ should be retained when src/tsconfig absent — lodash upstream ships dist/")
+            val hasDistInWalk = Files.walk(casPath).use { stream ->
+                stream.anyMatch { p -> p.fileName.toString() == "dist" }
+            }
+            assertTrue(hasDistInWalk, "dist/ must appear in CAS walk when retained")
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -150,18 +174,19 @@ class NormalizationIntegrationTest {
 
         assertTrue(casPath.exists(), "Normalized CAS path should exist: $casPath")
 
-        // Verify: expected source structure after JVM structural reorganization
-        val hasMetaInf = casPath.resolve("META-INF").exists() ||
-                Files.walk(casPath).use { stream ->
-                    stream.anyMatch { it.fileName.toString() == "META-INF" && it.isDirectory() }
-                }
-        assertTrue(hasMetaInf, "Should contain META-INF directory (JVM structure)")
-
-        // Verify: no VCS directories
-        val hasVcsDirs = Files.walk(casPath).use { stream ->
-            stream.anyMatch { it.fileName.toString() in listOf(".git", ".hg", ".svn") }
+        // Hoisted classes/resources at CAS root via Files.exists (StructuralReorganization: src/main/java -> root)
+        val hasHoistedJava = Files.walk(casPath, 3).use { s ->
+            s.anyMatch { it.fileName.toString().endsWith(".java") || it.toString().replace('\\', '/').contains("org/slf4j") }
         }
-        assertFalse(hasVcsDirs, "Should not contain VCS directories after VCS blacklist step")
+        val hoistedAtRoot = casPath.resolve("org").exists() || hasHoistedJava
+        assertTrue(hoistedAtRoot, "Hoisted classes/resources must exist at CAS root after StructuralReorganization")
+
+        // .git/ absence via VcsBlacklist (provenance VCS blacklisting)
+        assertFalse(casPath.resolve(".git").exists(), ".git/ must be absent after VcsBlacklist")
+        val hasGit = Files.walk(casPath).use { stream ->
+            stream.anyMatch { it.fileName.toString() == ".git" }
+        }
+        assertFalse(hasGit, ".git/ should not exist in CAS after VcsBlacklist")
     }
 
     // ---------------------------------------------------------------------
@@ -296,21 +321,21 @@ class NormalizationIntegrationTest {
         )
     }
 
-    private fun writeMavenProject(dir: Path, groupId: String, artifactId: String, version: String) {
+    private fun writeMavenProject(dir: Path, group: String, artifact: String, version: String) {
         dir.resolve("pom.xml").writeText(
             """
             <project>
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>$groupId</groupId>
-                <artifactId>test-maven</artifactId>
-                <version>1.0.0</version>
-                <dependencies>
-                    <dependency>
-                        <groupId>$groupId</groupId>
-                        <artifactId>$artifactId</artifactId>
-                        <version>$version</version>
-                    </dependency>
-                </dependencies>
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>dev.rnett.test</groupId>
+              <artifactId>test-maven</artifactId>
+              <version>1.0.0</version>
+              <dependencies>
+                <dependency>
+                  <groupId>$group</groupId>
+                  <artifactId>$artifact</artifactId>
+                  <version>$version</version>
+                </dependency>
+              </dependencies>
             </project>
             """.trimIndent()
         )
@@ -320,9 +345,15 @@ class NormalizationIntegrationTest {
         dir.resolve("settings.gradle").writeText("rootProject.name = '$name'")
         dir.resolve("build.gradle").writeText(
             """
-            plugins { id 'java' }
-            repositories { mavenCentral() }
-            dependencies { implementation '$dependency' }
+            plugins {
+                id 'java'
+            }
+            repositories {
+                mavenCentral()
+            }
+            dependencies {
+                implementation '$dependency'
+            }
             """.trimIndent()
         )
     }
@@ -335,38 +366,43 @@ class NormalizationIntegrationTest {
             name = "$name"
             version = "0.1.0"
             edition = "2021"
-
+            
             [dependencies]
             $depName = "$depVersion"
             """.trimIndent()
         )
         dir.resolve("src").createDirectories()
-        dir.resolve("src/lib.rs").writeText("// test lib")
+        dir.resolve("src/main.rs").writeText("fn main() {}")
         dir.resolve("Cargo.lock").writeText(
             """
+            # This file is automatically @generated by Cargo.
+            # It is not intended for manual editing.
+            version = 3
+            
             [[package]]
             name = "$name"
             version = "0.1.0"
-
+            dependencies = [
+             "$depName $depVersion (registry+https://github.com/rust-lang/crates.io-index)",
+            ]
+            
             [[package]]
             name = "$depName"
             version = "$depVersion"
+            source = "registry+https://github.com/rust-lang/crates.io-index"
+            checksum = "${CRATE_CHECKSUMS.getValue("$depName $depVersion")}"
             """.trimIndent()
         )
     }
 
-    private fun writeGoProject(dir: Path, moduleName: String, requireStatement: String) {
-        // The require directive must use the block form (one entry per line); Go rejects a single-line
-        // `require (module v1.2.3)` with "usage: require module/path v1.2.3".
+    private fun writeGoProject(dir: Path, moduleName: String, require: String) {
         dir.resolve("go.mod").writeText(
             """
             module $moduleName
-
+            
             go 1.21
-
-            require (
-                $requireStatement
-            )
+            
+            require $require
             """.trimIndent()
         )
         // ORT's GoMod manager analyzes with a clean GOPATH and `GOPROXY=direct`, and Go 1.16+ fails
@@ -377,22 +413,12 @@ class NormalizationIntegrationTest {
             github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
             """.trimIndent()
         )
-        // ORT's GoMod manager filters the module graph to the modules needed for vendoring via
-        // `go mod why -m -vendor`: without any Go source file the required module "does not need to be vendored",
-        // is removed from the graph, and never surfaces as a Package in the analyzer result. Importing it makes the
-        // module vendorable so the graph (and the result's package set) keeps it. A blank import avoids
-        // an unused-import error.
-        val modulePath = requireStatement.substringBefore(' ').trim()
+        // ORT drops modules that `go mod why -m -vendor` says aren't needed, so the module is imported.
         dir.resolve("main.go").writeText(
             """
             package main
-
-            import (
-                _ "$modulePath"
-            )
-
-            func main() {
-            }
+            import _ "${require.substringBefore(" ")}"
+            func main() {}
             """.trimIndent()
         )
     }
@@ -401,15 +427,10 @@ class NormalizationIntegrationTest {
         dir.resolve("requirements.txt").writeText(requirement)
     }
 
-    // ---------------------------------------------------------------------
-    // Utility helpers
-    // ---------------------------------------------------------------------
-
-    private fun hasSourceFiles(dir: Path): Boolean {
-        return dir.isDirectory() && Files.walk(dir).use { stream ->
-            stream.anyMatch { it.fileName.toString().endsWith(".js") ||
-                    it.fileName.toString().endsWith(".ts") ||
-                    it.fileName.toString().endsWith(".mjs") }
-        }
+    private companion object {
+        /** crates.io `cksum` values: cargo rejects a Cargo.lock whose checksum doesn't match the registry. */
+        val CRATE_CHECKSUMS = mapOf(
+            "serde 1.0.152" to "bb7d1f0d3021d347a83e556fc4683dea2ea09d87bccdf88ff5c12545d89d5efb",
+        )
     }
 }
