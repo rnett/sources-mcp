@@ -1,11 +1,8 @@
 <configuration>
     <property name="LOG_DIR" value="${SOURCES_MCP_LOG_DIR:-${user.home}/.mcps/rnett-sources-mcp/logs}"/>
     <!-- Keeps logback's own status messages off stdout, which is the MCP stdio channel. -->
-    <statusListener class="dev.rnett.sources.mcp.logging.FileStatusListener">
-        <file>${LOG_DIR}/logback-status.log</file>
-    </statusListener>
+    <statusListener class="dev.rnett.sources.mcp.logging.StderrStatusListener"/>
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>${LOG_DIR}/sources-mcp.log</file>
         <immediateFlush>true</immediateFlush>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/sources-mcp-%d{yyyy-MM-dd}.%i.log</fileNamePattern>

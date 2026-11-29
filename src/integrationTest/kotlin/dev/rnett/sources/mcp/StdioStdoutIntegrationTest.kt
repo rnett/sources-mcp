@@ -10,7 +10,8 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.assertContains
@@ -29,15 +30,16 @@ class StdioStdoutIntegrationTest {
     lateinit var tempDir: Path
 
     @Test
-    fun stdoutCarriesOnlyJsonRpcAndLogbackStatusGoesToTheLogDirectory() {
+    fun stdoutCarriesOnlyJsonRpcAndANormalStartPrintsNoLogbackStatus() {
         val logDir = tempDir.resolve("logs")
 
         val run = runServerOverStdio(logDir)
 
         assertOnlyJsonRpc(run)
-        val statusFile = logDir.resolve("logback-status.log")
-        assertTrue(statusFile.exists(), "logback status messages should be written to $statusFile; stderr: ${run.stderr}")
-        assertContains(statusFile.readText(), "Added status listener")
+        val statusLines = run.stderr.lines().filter { LOGBACK_STATUS_LINE.containsMatchIn(it) }
+        assertTrue(statusLines.isEmpty(), "a normal start should print no logback status lines on stderr; found:\n" + statusLines.joinToString("\n"))
+        val logFiles = logDir.listDirectoryEntries().map { it.name }
+        assertTrue(logFiles.none { it.startsWith("logback-status") }, "no logback status file should be created; log dir holds $logFiles")
     }
 
     @Test
@@ -104,6 +106,8 @@ class StdioStdoutIntegrationTest {
     private fun isWindows() = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
     private companion object {
+        val LOGBACK_STATUS_LINE = Regex("""\|-(INFO|WARN|ERROR)""")
+
         const val INITIALIZE_REQUEST =
             """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"stdout-check","version":"1"}}}"""
     }
