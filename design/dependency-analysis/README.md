@@ -8,6 +8,7 @@ Finding out which dependencies a project has, with their scopes and where each o
 - **Build-tool dependencies.** These are libraries the build itself uses, which ORT doesn't report.
   - For Gradle, the server always runs `gradle buildEnvironment` and adds the buildscript classpath under the `build:gradlePlugins` scope. It runs online by default, and `SOURCES_MCP_BUILD_ENV_OFFLINE` makes it offline. The timeout is 90s (`SOURCES_MCP_BUILD_ENV_TIMEOUT_MS`).
   - For Maven, plugins and extensions go under `build:mavenExtensions`.
+  - The source of each build-tool dependency is fetched from its `-sources.jar`. Gradle buildscript dependencies are fetched from the Gradle Plugin Portal's Maven repository (`https://plugins.gradle.org/m2/`), which serves the plugins it hosts and redirects everything else to Maven Central. Maven plugins and extensions are fetched from Maven Central. Plugins resolved from a private or other repository the build declares are not found there and end up in `failedDependencies`.
   - A failure here (including a timeout or a non-zero `buildEnvironment` exit) never fails the sync: it becomes a warning in `structuredContent`. An empty buildscript classpath produces no `build:` scope at all.
 - **Python `setup.py`.** It is refused unless the developer enables pip's insecure mode in ORT config, because running it executes project code.
 - **Supported ecosystems.** This is what the tests prove end to end, from analysis through a normalized view:

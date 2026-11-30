@@ -88,6 +88,18 @@ class MavenBuildPluginServiceTest {
     }
 
     @Test
+    fun extensionsKeepMavenCentralSourcesUrl() = runTest {
+        val svc = MavenBuildPluginService(maxParsedCoordinates = 10)
+        tempDir.resolve(".mvn").createDirectories()
+        tempDir.resolve(".mvn/extensions.xml").writeText("""
+            <extensions><extension><groupId>com.example</groupId><artifactId>ext1</artifactId><version>2.0</version></extension></extensions>
+        """.trimIndent())
+        val pkgs = svc.discover(tempDir, managedInfo())
+        val ext = pkgs.single { it.id.name == "ext1" }
+        assertEquals("https://repo1.maven.org/maven2/com/example/ext1/2.0/ext1-2.0-sources.jar", ext.sourceArtifact.url)
+    }
+
+    @Test
     fun uncRejected() {
         val svc = MavenBuildPluginService(maxParsedCoordinates = 10)
         val file = tempDir.resolve("extensions.xml").apply {

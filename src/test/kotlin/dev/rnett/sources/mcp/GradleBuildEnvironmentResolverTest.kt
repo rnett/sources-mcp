@@ -347,7 +347,7 @@ class GradleBuildEnvironmentResolverTest {
         assertEquals("1.9.22", stdlib.id.version)
         assertEquals("pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@1.9.22", stdlib.id.toPurl())
         assertEquals(RemoteArtifact.EMPTY, stdlib.binaryArtifact)
-        assertEquals("https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.22/kotlin-stdlib-1.9.22-sources.jar", stdlib.sourceArtifact.url)
+        assertEquals("https://plugins.gradle.org/m2/org/jetbrains/kotlin/kotlin-stdlib/1.9.22/kotlin-stdlib-1.9.22-sources.jar", stdlib.sourceArtifact.url)
         assertEquals(VcsInfo.EMPTY, stdlib.vcs)
     }
 

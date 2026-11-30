@@ -308,16 +308,26 @@ class GradleBuildEnvironmentResolver(
  * Builds a Maven Central sources JAR URL for the given coordinates.
  */
 internal fun mavenCentralSourcesArtifact(group: String, name: String, version: String): RemoteArtifact =
+    sourcesArtifact("https://repo1.maven.org/maven2", group, name, version)
+
+/**
+ * Builds a Gradle Plugin Portal sources JAR URL for the given coordinates. The Portal answers coordinates it
+ * doesn't host with a `303` redirect to Maven Central, so this one URL covers every buildscript dependency.
+ */
+internal fun pluginPortalSourcesArtifact(group: String, name: String, version: String): RemoteArtifact =
+    sourcesArtifact("https://plugins.gradle.org/m2", group, name, version)
+
+private fun sourcesArtifact(repositoryBase: String, group: String, name: String, version: String): RemoteArtifact =
     RemoteArtifact(
-        url = "https://repo1.maven.org/maven2/${group.replace('.', '/')}/$name/$version/$name-$version-sources.jar",
+        url = "$repositoryBase/${group.replace('.', '/')}/$name/$version/$name-$version-sources.jar",
         hash = Hash.NONE,
     )
 
 /**
  * Maps a parsed `group:name:version` coordinate to a supplementary [Package] carrying a real Maven
- * identity and a Maven Central sources URL in `sourceArtifact`. `binaryArtifact`/`vcs` are explicitly EMPTY so
+ * identity and a Plugin Portal sources URL in `sourceArtifact`. `binaryArtifact`/`vcs` are explicitly EMPTY so
  * download/CAS keys resolve via the Maven `purl` (`pkg:maven/<group>/<name>@<version>`), while
- * `sourceArtifact` points to the canonical `-sources.jar` on Maven Central.
+ * `sourceArtifact` points to the `-sources.jar` on the Plugin Portal (which redirects to Maven Central for the rest).
  */
 internal fun toPackageFromCoordinate(coordinate: String): Package? {
     val parts = coordinate.split(":")
@@ -335,7 +345,7 @@ internal fun toPackageFromCoordinate(coordinate: String): Package? {
         description = "Gradle buildscript classpath (supplementary, buildEnvironment)",
         homepageUrl = "",
         binaryArtifact = RemoteArtifact.EMPTY,
-        sourceArtifact = mavenCentralSourcesArtifact(group, name, version),
+        sourceArtifact = pluginPortalSourcesArtifact(group, name, version),
         vcs = VcsInfo.EMPTY,
     )
 }
