@@ -211,16 +211,16 @@ testing {
             targets {
                 all {
                     testTask.configure {
-                        maxParallelForks = if (isCI) 3 else 8
+                        // Each fork drives package managers, Gradle builds and archive extraction, and
+                        // the antivirus scans all of that I/O, so a fork costs far more than one core.
+                        // A quarter of the cores leaves the machine usable while the suite runs.
+                        maxParallelForks = if (isCI) 3 else (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
                         environment(
                             "SOURCES_MCP_WORKING_DIR",
                             layout.buildDirectory.dir("test-workdir").get().asFile.absolutePath,
                         )
-                        if (isCI) {
-                            mustRunAfter("test")
-                        } else {
-                            shouldRunAfter("test")
-                        }
+                        // Not shouldRunAfter: with parallel execution Gradle ignores it and runs both suites at once.
+                        mustRunAfter("test")
                         maxHeapSize = "1g"
                     }
                 }
