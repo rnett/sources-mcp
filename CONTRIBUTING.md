@@ -50,6 +50,8 @@ Run the full suite (`test integrationTest`) together for any change; integration
 
 The documentation site is built with mkdocs-material + mike (`python -m mkdocs build --strict` must pass with zero warnings). After changing tool descriptions or structure in Kotlin source, run `./gradlew :updateToolsList` to regenerate the per-tool pages `docs/tools/<name>.md` from the tools the server registers. `:verifyToolsList`, wired into `check`, fails when a page drifts or when `mkdocs.yml` has no nav line for a served tool. A new tool's nav line is added by hand, and a removed tool's page is deleted by hand.
 
+Documentation uses plain-markdown conventions: `H1 -> H2 -> H3` headings, `---` rules, heavy inline code for contracts, parameters and paths, blockquote callouts (`> **Note:**`), raw ` ```mermaid ` blocks only for diagrammable flows, and no auto-TOC.
+
 ## License
 
 By contributing, you agree your contributions are licensed under the Apache License, Version 2.0 — see [`LICENSE`](LICENSE).

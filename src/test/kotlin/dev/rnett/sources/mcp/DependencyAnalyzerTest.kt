@@ -359,8 +359,10 @@ class DependencyAnalyzerTest {
         )
         val resolutionsBefore = concurrentAnalyzer.managedFilesResolutionCount()
 
+        // IO, not Default: each caller blocks a thread on the analyzer's monitor until the gate opens,
+        // and Default has only one thread per core, too few for every caller to attempt on small machines.
         val hashes = List(callers) {
-            async(Dispatchers.Default) { concurrentAnalyzer.computeDepHash(project) }
+            async(Dispatchers.IO) { concurrentAnalyzer.computeDepHash(project) }
         }
         assertTrue(missEstablished.await(10, TimeUnit.SECONDS))
         assertTrue(allAttempted.await(10, TimeUnit.SECONDS))

@@ -30,7 +30,6 @@ Before changing a feature, read `design/README.md` and the feature's folder (`de
 - **NPM and ORT Testing**: When testing NPM projects with ORT, always provide a valid `package-lock.json` or configure `legacyInstall = true` in `AnalyzerConfiguration` to use `npm install` instead of `npm ci` (which requires a synchronized
   lockfile).
 - **Cargo and ORT Testing**: Cargo project detection and resolution in ORT requires both a `Cargo.lock` file and a valid target (e.g., `src/lib.rs` or `src/main.rs`) to prevent `cargo metadata` failures.
-  readability when dealing with complex build configurations.
 
 - **Mocking & Future-Proofing**: When refactoring service interfaces mocked in many tests, prioritize using a **data class for parameters** (e.g., `DependencyRequestOptions`). This avoids "boolean blindness" and allows adding new
   configuration flags with defaults without breaking existing test call sites.

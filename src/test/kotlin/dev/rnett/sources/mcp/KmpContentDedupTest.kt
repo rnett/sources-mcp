@@ -4,10 +4,10 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -255,13 +255,13 @@ class KmpContentDedupTest {
 
     @Test
     fun `calculate fails open on exception and returns EMPTY`() = runTest {
-        // Pass null by deleting directory right away — but actually the calculator handles missing dirs gracefully
-        // To force an actual error, we'd need to mock; instead verify graceful handling
-        val deleted = createTempDirInTemp("deleted").apply { deleteRecursively() }
+        val dir = createTempDirInTemp("throwing")
+        dir.resolve("A.kt").writeText("a")
+        calculator.hashFn = { throw IOException("hash failed") }
         val common = makeViewDep("ns", "y", casKey = "c")
         val platform = makeViewDep("ns", "y-linux", casKey = "d")
 
-        val result = calculator.calculate(common, platform, "linux", deleted, deleted)
+        val result = calculator.calculate(common, platform, "linux", dir, dir)
 
         assertEquals(0, result.exclusions.size)
         assertEquals(0, result.suffixRenames.size)

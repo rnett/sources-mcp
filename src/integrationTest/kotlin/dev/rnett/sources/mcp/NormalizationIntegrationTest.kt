@@ -62,8 +62,7 @@ class NormalizationIntegrationTest {
     @Test
     fun testNpmNormalization() = runTest {
         val projectDir = tempDir.resolve("npm-project")
-        projectDir.createDirectories()
-        writeNpmProject(projectDir, "test-npm", "lodash" to "4.17.21")
+        createNpmProject(projectDir, "test-npm", "lodash" to "4.17.21")
 
         val result = analyzer.analyzeDependencies(projectDir)
         assertNotNull(result)
@@ -160,8 +159,7 @@ class NormalizationIntegrationTest {
     @Test
     fun testGradleNormalization() = runTest {
         val projectDir = tempDir.resolve("gradle-project")
-        projectDir.createDirectories()
-        writeGradleProject(projectDir, "test-gradle", "org.slf4j:slf4j-api:1.7.32")
+        createGradleProject(projectDir, "test-gradle", "org.slf4j:slf4j-api:1.7.32")
 
         val result = analyzer.analyzeDependencies(projectDir)
         assertNotNull(result)
@@ -277,50 +275,6 @@ class NormalizationIntegrationTest {
     // Helper: project creation methods (mirroring ProjectFixture DSL)
     // ---------------------------------------------------------------------
 
-    private fun writeNpmProject(dir: Path, name: String, dependency: Pair<String, String>) {
-        val (depName, depVersion) = dependency
-        dir.resolve("package.json").writeText(
-            """
-            {
-              "name": "$name",
-              "version": "1.0.0",
-              "dependencies": {
-                "$depName": "$depVersion"
-              }
-            }
-            """.trimIndent()
-        )
-        dir.resolve("package-lock.json").writeText(
-            """
-            {
-              "name": "$name",
-              "version": "1.0.0",
-              "lockfileVersion": 2,
-              "requires": true,
-              "packages": {
-                "": {
-                  "name": "$name",
-                  "version": "1.0.0",
-                  "dependencies": {
-                    "$depName": "$depVersion"
-                  }
-                },
-                "node_modules/$depName": {
-                  "version": "$depVersion",
-                  "resolved": "https://registry.npmjs.org/$depName/-/$depName-$depVersion.tgz"
-                }
-              },
-              "dependencies": {
-                "$depName": {
-                  "version": "$depVersion",
-                  "resolved": "https://registry.npmjs.org/$depName/-/$depName-$depVersion.tgz"
-                }
-              }
-            }
-            """.trimIndent()
-        )
-    }
-
     private fun writeMavenProject(dir: Path, group: String, artifact: String, version: String) {
         dir.resolve("pom.xml").writeText(
             """
@@ -337,23 +291,6 @@ class NormalizationIntegrationTest {
                 </dependency>
               </dependencies>
             </project>
-            """.trimIndent()
-        )
-    }
-
-    private fun writeGradleProject(dir: Path, name: String, dependency: String) {
-        dir.resolve("settings.gradle").writeText("rootProject.name = '$name'")
-        dir.resolve("build.gradle").writeText(
-            """
-            plugins {
-                id 'java'
-            }
-            repositories {
-                mavenCentral()
-            }
-            dependencies {
-                implementation '$dependency'
-            }
             """.trimIndent()
         )
     }

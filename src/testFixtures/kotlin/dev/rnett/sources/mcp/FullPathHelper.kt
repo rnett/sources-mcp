@@ -21,6 +21,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -143,7 +144,7 @@ object FullPathHelper {
         assertTrue(view.baseDir.resolve("manifest.json").exists(), "manifest.json must exist")
         view.manifest.dependencies.forEach { dep ->
             assertTrue(dep.casKey.isNotBlank(), "casKey must not be blank for " + dep.id)
-            assertTrue(!dep.casKey.contains(".."), "casKey must not contain .. for " + dep.id)
+            assertFalse(dep.casKey.contains(".."), "casKey must not contain .. for " + dep.id)
         }
     }
 
@@ -199,7 +200,7 @@ object FullPathHelper {
             view.manifest.dependencies.forEach { dep ->
                 assertTrue(dep.casKey.startsWith("norm-v1-"), "CAS key must start with norm-v1- for " + dep.id + " got " + dep.casKey)
                 assertTrue(dep.casKey.isNotBlank(), "casKey must not be blank for " + dep.id)
-                assertTrue(!dep.casKey.contains(".."), "casKey must not contain .. for " + dep.id)
+                assertFalse(dep.casKey.contains(".."), "casKey must not contain .. for " + dep.id)
             }
             val casKey = view.manifest.dependencies.firstOrNull()?.casKey ?: ""
             val casRoot = if (casKey.isNotBlank()) env.casDir.resolve(casKey) else env.casDir
