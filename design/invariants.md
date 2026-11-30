@@ -9,6 +9,7 @@ These are implementation rules the code can't make obvious, each with its reason
 - **#27 Design pages follow signatures.** When implementation changes a documented contract (parameters, enums, names), the `design/` page that states it changes in the same change.
 - **#28 Configurable means read in code.** A value described as configurable by environment variable is read by code. Otherwise the docs name the real mechanism. The variables read today are `SOURCES_MCP_WORKING_DIR`, `SOURCES_VIEW_PARALLELISM`, `SOURCES_VIEW_MAX_AGE_HOURS`, `SOURCES_CAS_GC_ENABLED`, `SOURCES_CAS_GC_MIN_AGE_HOURS`, `SOURCES_MCP_BUILD_ENV_OFFLINE`, `SOURCES_MCP_BUILD_ENV_TIMEOUT_MS`, `SOURCES_MCP_BUILD_ENV_FALLBACK_REGEX`, `ORT_CONFIG_DIR` and `ort.*`.
 - **#31 No vendored sources.** No copies of external libraries' source live in the repository outside Gradle-managed dependencies. Prototype leftovers are removed before merge.
+- **A missing external toolchain skips the test, never fails it.** A test that needs an ecosystem's CLI (npm, cargo, conan, bower and the like) checks for it and reports itself skipped when it's absent. A machine without one toolchain still gets a meaningful green run, and CI's toolchain check is what guarantees they're all there.
 - **#32 Non-exact scope matching is documented.** Any matching beyond exact equality (today, the `:<scope>` suffix match) is stated in the feature's page. Synthetic `build:` scopes match exactly.
 
 ## ORT
@@ -32,6 +33,7 @@ These are implementation rules the code can't make obvious, each with its reason
 - **#30 Bounded caches.** Every in-memory cache keyed by user input has a maximum size or a TTL. A cache that is deliberately unbounded says so in a comment.
 - **#16 Indexes keyed like the cache.** A cross-process index keyed by project root also carries scopes, matching the in-memory cache key.
 - **#15 `createDirectories()` inside the try.** In multi-step setup, `createDirectories()` sits inside the `try` whose `finally` or `catch` cleans up. If it sits in an initializer or `.also {}`, a later failure leaks the directory.
+- **Temp directories are removed on every exit path**, success, failure and cancellation alike. GC sweeps orphans only eventually, so a leak in a busy sync fills the working directory first.
 
 ## CAS and locking
 

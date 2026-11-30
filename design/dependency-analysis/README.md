@@ -35,7 +35,7 @@ Sub-features: [ort-config](ort-config/README.md) (how the developer configures a
 ## Where it's heading
 
 - Python, NuGet, Mix and Bazel analysis without the developer installing helper tools. See [tool-provisioning](tool-provisioning/README.md), blocked upstream.
-- Build-tool dependencies reported by ORT itself, as a `buildscript:` scope. This needs an upstream ORT change: ORT only iterates project configurations, and doesn't read `.mvn/extensions.xml`. Our `build:` prefix stays canonical, with `buildscript:` as an alias.
+- Build-tool dependencies reported by ORT itself, as a `buildscript:` scope. This needs an upstream ORT change: ORT only iterates project configurations, and doesn't read `.mvn/extensions.xml`. Our `build:` prefix stays canonical, with `buildscript:` as an alias. The Gradle half is requested in [oss-review-toolkit/ort#11638](https://github.com/oss-review-toolkit/ort/issues/11638), open since 2026-03-27. No issue exists for the Maven half.
 - Possibly a scope-filter default that hides `build:` scopes, and a bounded cache for `buildEnvironment` results.
 
 ## Notes

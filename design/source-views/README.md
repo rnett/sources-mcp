@@ -37,3 +37,4 @@ Rules all three follow:
 
 - The truncation line says "use search tools to locate specific sources", while the same output says search is unavailable. It means the agent's own search tools, and should say so.
 - `check_dependencies` trusts that the CAS entries a view links to still exist. GC only removes unreferenced entries, but a hand-deleted CAS entry leaves a dangling link that the check won't notice.
+- Left from the old roadmap's tech-debt sweep: `SourcesViewService` is still about 320 lines after its split, against the 250 the sweep aimed for. And the view cleanup's `readTimestamp()` parses the whole manifest just to read one timestamp.
