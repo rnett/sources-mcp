@@ -8,7 +8,7 @@ commonsIo = "2.22.0"
 kotlinxSerializationJson = "1.11.0"
 coroutines = "1.11.0"
 mcpSdk = "0.13.0"
-gradleToolingApi = "9.6.1" # renovate: ignoreUnstable=false
+gradleToolingApi = "9.9.3" # renovate: ignoreUnstable=false
 buildconfig = "6.0.10"
 vanniktechPublish = "0.37.0"
 mockk = "1.14.11"
